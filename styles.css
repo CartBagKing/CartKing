@@ -346,7 +346,23 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .sub-chip.active { border-color: var(--primary); background: #eff6ff; color: var(--primary); font-weight: 700; }
 .sub-chip.add { border-style: dashed; color: var(--primary); }
 .chip-mini { border: 1px solid var(--line); border-left: 0; background: #fff; color: var(--muted); border-radius: 0 8px 8px 0; padding: 6px 7px; font-size: 12px; }
-.sub-chip.drop-target { background: #dbeafe; border-color: var(--primary); }
+.sub-chip.drop-target, .leaf-chip.drop-target { background: #dbeafe; border-color: var(--primary); }
+.tier-label { font-size: 12px; color: var(--muted); margin: 10px 0 2px; font-weight: 600; }
+.leaf-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 8px; }
+.leaf-chip { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 999px; padding: 6px 10px; font-size: 12px; }
+.leaf-chip.active { border-color: var(--primary); background: #eff6ff; color: var(--primary); font-weight: 700; }
+.leaf-chip.add { border-style: dashed; color: var(--primary); }
+.filter-panel[hidden] { display: none; }
+.filter-panel { display: flex; flex-direction: column; gap: 8px; }
+.filter-tier > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+.chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-chip { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 999px; padding: 6px 10px; font-size: 12px; }
+.filter-chip.leaf { border-style: dashed; }
+.filter-chip.active { border-color: var(--primary); background: #eff6ff; color: var(--primary); font-weight: 700; }
+.filter-panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.filter-panel-foot .hint { margin: 0; }
+.filter-toggle.active { border-color: var(--primary); color: var(--primary); }
+.muted { color: var(--muted); font-size: 12px; }
 .board-product-sub { font-size: 12px; color: var(--muted); margin: 10px 0 5px; font-weight: 600; }
 .board-product { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .drag-handle { color: var(--muted); font-size: 17px; touch-action: none; cursor: grab; user-select: none; padding: 0 4px; }
@@ -358,6 +374,7 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .check-line { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 13px; }
 .check-line input { width: 18px; height: 18px; min-height: 18px; margin: 0; }
 .check-line.sub { padding-left: 20px; color: var(--muted); }
+.check-line.leaf { padding-left: 38px; color: var(--muted); font-size: 12px; }
 .discount-boards { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 8px 0 10px; }
 
 /* 统计表 */

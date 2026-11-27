@@ -68,8 +68,67 @@ function openModal(title, body, footer = '') {
 /* ---------- 本地数据 ---------- */
 
 function defaultBoards() {
-  const sub = { id: uid(), name: '未分类' };
+  const leaf = { id: uid(), name: '默认三级' };
+  const sub = { id: uid(), name: '默认子板块', children: [leaf] };
   return [{ id: uid(), name: '默认板块', children: [sub] }];
+}
+
+function ensureBoardShape(boards) {
+  boards.forEach(board => {
+    if (!Array.isArray(board.children)) board.children = [];
+    if (!board.children.length) board.children.push({ id: uid(), name: '默认子板块' });
+    board.children.forEach(sub => {
+      if (!Array.isArray(sub.children)) sub.children = [];
+      if (!sub.children.length) sub.children.push({ id: uid(), name: '默认三级' });
+    });
+  });
+  return boards;
+}
+
+function findNodePath(id, boards = db.boards) {
+  if (!id) return null;
+  for (const board of boards) {
+    if (board.id === id) return { board, sub: null, leaf: null, level: 'board' };
+    for (const sub of (board.children || [])) {
+      if (sub.id === id) return { board, sub, leaf: null, level: 'sub' };
+      const leaf = (sub.children || []).find(item => item.id === id);
+      if (leaf) return { board, sub, leaf, level: 'leaf' };
+    }
+  }
+  return null;
+}
+
+function findSubBoard(id, boards = db.boards) {
+  const path = findNodePath(id, boards);
+  return path ? path.sub : null;
+}
+
+function findLeafBoard(id, boards = db.boards) {
+  const path = findNodePath(id, boards);
+  return path ? path.leaf : null;
+}
+
+function findBoardBySub(id, boards = db.boards) {
+  const path = findNodePath(id, boards);
+  return path ? path.board : null;
+}
+
+function nodeName(id, boards = db.boards) {
+  const path = findNodePath(id, boards);
+  if (!path) return '未分类';
+  if (path.level === 'board') return path.board.name;
+  if (path.level === 'sub') return path.sub.name;
+  return path.leaf.name;
+}
+
+function defaultSubId(boardId) {
+  const board = boardId ? db.boards.find(item => item.id === boardId) : db.boards[0];
+  return board && board.children[0] ? board.children[0].id : '';
+}
+
+function defaultLeafId(subId) {
+  const sub = subId ? findSubBoard(subId) : (db.boards[0] && db.boards[0].children[0]);
+  return sub && sub.children && sub.children[0] ? sub.children[0].id : '';
 }
 
 function typeFactor(type) {
@@ -109,14 +168,30 @@ function recalcOrder(order) {
 function normalizeData(parsed) {
   const data = parsed && typeof parsed === 'object' ? parsed : {};
   const products = Array.isArray(data.products) ? data.products : [];
-  let boards = Array.isArray(data.boards) && data.boards.length ? data.boards : defaultBoards();
+  const boards = ensureBoardShape(Array.isArray(data.boards) && data.boards.length ? data.boards : defaultBoards());
+  const boardIds = new Set(boards.map(board => board.id));
+  const subIds = new Set();
+  const leafIds = new Set();
   boards.forEach(board => {
-    if (!Array.isArray(board.children)) board.children = [];
-    if (!board.children.length) board.children.push({ id: uid(), name: '默认子板块' });
+    (board.children || []).forEach(sub => {
+      subIds.add(sub.id);
+      (sub.children || []).forEach(leaf => leafIds.add(leaf.id));
+    });
   });
-  const fallback = boards[0].children[0].id;
+  const fallback = boards[0].children[0].children[0].id;
   products.forEach(product => {
-    if (!product.boardId || !findSubBoard(product.boardId, boards)) product.boardId = fallback;
+    if (leafIds.has(product.boardId)) return;
+    if (subIds.has(product.boardId)) {
+      const sub = findSubBoard(product.boardId, boards);
+      product.boardId = sub.children[0].id;
+      return;
+    }
+    if (boardIds.has(product.boardId)) {
+      const board = boards.find(item => item.id === product.boardId);
+      product.boardId = board.children[0].children[0].id;
+      return;
+    }
+    product.boardId = fallback;
   });
   const settings = Object.assign({ discount: { enabled: false, percent: 85, boardIds: [] } }, data.settings || {});
   settings.discount = Object.assign({ enabled: false, percent: 85, boardIds: [] }, settings.discount || {});
@@ -147,28 +222,17 @@ function loadData() {
   return normalizeData({});
 }
 
-function findSubBoard(id, boards = db.boards) {
-  for (const board of boards) {
-    const sub = (board.children || []).find(item => item.id === id);
-    if (sub) return sub;
-  }
-  return null;
-}
-
-function findBoardBySub(id, boards = db.boards) {
-  return boards.find(board => (board.children || []).some(item => item.id === id)) || null;
-}
-
-function defaultSubId() {
-  return db.boards[0] && db.boards[0].children[0] ? db.boards[0].children[0].id : '';
-}
-
 function discountRate(product) {
   const rule = db.settings && db.settings.discount;
   if (!rule || !rule.enabled) return 1;
-  const sub = findSubBoard(product.boardId);
-  const board = findBoardBySub(product.boardId);
-  const matched = rule.boardIds.includes(product.boardId) || (board && rule.boardIds.includes(board.id));
+  const path = findNodePath(product.boardId);
+  const ids = [product.boardId];
+  if (path) {
+    ids.push(path.board.id);
+    if (path.sub) ids.push(path.sub.id);
+    if (path.leaf) ids.push(path.leaf.id);
+  }
+  const matched = rule.boardIds.some(id => ids.includes(id));
   if (!matched) return 1;
   const percent = Number(rule.percent);
   return isFinite(percent) && percent > 0 && percent <= 100 ? percent / 100 : 1;
@@ -399,17 +463,95 @@ function validateBoardFilters() {
   if (filterBoardId && !db.boards.some(board => board.id === filterBoardId)) {
     filterBoardId = '';
     filterSubId = '';
+    filterLeafId = '';
   }
-  if (filterSubId && !findSubBoard(filterSubId)) filterSubId = '';
+  const subPath = filterSubId ? findNodePath(filterSubId) : null;
+  if (filterSubId && (!subPath || subPath.level !== 'sub')) filterSubId = '';
+  const leafPath = filterLeafId ? findNodePath(filterLeafId) : null;
+  if (filterLeafId && (!leafPath || leafPath.level !== 'leaf')) filterLeafId = '';
+  if (filterSubId && filterBoardId && (!subPath || subPath.board.id !== filterBoardId)) {
+    filterSubId = '';
+    filterLeafId = '';
+  }
+  if (filterLeafId && filterSubId && (!leafPath || !leafPath.sub || leafPath.sub.id !== filterSubId)) {
+    filterLeafId = '';
+  }
+  if (filterLeafId && !filterSubId && leafPath && leafPath.sub) {
+    filterSubId = leafPath.sub.id;
+    filterBoardId = leafPath.board.id;
+  }
 }
 
-function updateSubFilterOptions() {
-  const board = db.boards.find(item => item.id === filterBoardId);
-  $$('[data-filter-sub]').forEach(select => {
-    select.innerHTML = '<option value="">全部子板块</option>' +
-      (board ? (board.children || []).map(sub => `<option value="${sub.id}">${esc(sub.name)}</option>`).join('') : '');
-    select.value = filterSubId;
-    select.disabled = !board;
+function productMatchesKeyword(product, keyword) {
+  if (!keyword) return true;
+  const path = findNodePath(product.boardId);
+  const values = [product.name, product.model, product.spec];
+  if (path) {
+    values.push(path.board.name);
+    if (path.sub) values.push(path.sub.name);
+    if (path.leaf) values.push(path.leaf.name);
+  }
+  return values.some(value => String(value || '').toLowerCase().includes(keyword));
+}
+
+function productInSelectedBoard(product) {
+  if (!filterBoardId) return true;
+  const path = findNodePath(product.boardId);
+  return !!(path && path.board.id === filterBoardId);
+}
+
+function tierFilteredProducts(products) {
+  let list = products.filter(productInSelectedBoard);
+  if (filterLeafId) {
+    list = list.filter(product => product.boardId === filterLeafId);
+  } else if (filterSubId) {
+    list = list.filter(product => {
+      const sub = findSubBoard(product.boardId);
+      return sub && sub.id === filterSubId;
+    });
+  }
+  return list;
+}
+
+function renderFilterPanels() {
+  const subGroups = [];
+  if (filterBoardId) {
+    const board = db.boards.find(item => item.id === filterBoardId);
+    (board ? board.children : []).forEach(sub => subGroups.push({ board, sub }));
+  } else {
+    db.boards.forEach(board => (board.children || []).forEach(sub => subGroups.push({ board, sub })));
+  }
+  const subHtml = subGroups.length
+    ? subGroups.map(({ board, sub }) => `
+        <button class="filter-chip ${sub.id === filterSubId ? 'active' : ''}" type="button" data-filter-tier="sub" data-filter-id="${sub.id}">
+          ${esc(filterBoardId ? sub.name : board.name + ' / ' + sub.name)}
+        </button>`).join('')
+    : '<span class="muted">请先新增二级菜单</span>';
+
+  const leafGroups = [];
+  if (filterSubId) {
+    const sub = findSubBoard(filterSubId);
+    const path = findNodePath(filterSubId);
+    (sub ? sub.children : []).forEach(leaf => leafGroups.push({ sub, leaf, board: path ? path.board : null }));
+  } else if (filterBoardId) {
+    const board = db.boards.find(item => item.id === filterBoardId);
+    (board ? board.children : []).forEach(sub => (sub.children || []).forEach(leaf => leafGroups.push({ sub, leaf, board })));
+  } else {
+    db.boards.forEach(board => (board.children || []).forEach(sub => (sub.children || []).forEach(leaf => leafGroups.push({ sub, leaf, board }))));
+  }
+  const leafHtml = leafGroups.length
+    ? leafGroups.map(({ sub, leaf, board }) => `
+        <button class="filter-chip leaf ${leaf.id === filterLeafId ? 'active' : ''}" type="button" data-filter-tier="leaf" data-filter-id="${leaf.id}">
+          ${esc(filterSubId ? leaf.name : sub.name + ' / ' + leaf.name)}
+        </button>`).join('')
+    : '<span class="muted">请先新增三级菜单</span>';
+
+  $$('[data-tier-chips="sub"]').forEach(el => { el.innerHTML = subHtml; });
+  $$('[data-tier-chips="leaf"]').forEach(el => { el.innerHTML = leafHtml; });
+  const count = (filterSubId ? 1 : 0) + (filterLeafId ? 1 : 0);
+  $$('[data-filter-toggle]').forEach(button => {
+    button.textContent = count ? `筛选 ${count}` : '筛选';
+    button.classList.toggle('active', count > 0);
   });
 }
 
@@ -420,19 +562,48 @@ function populateBoardFilters() {
       db.boards.map(board => `<option value="${board.id}">${esc(board.name)}</option>`).join('');
     select.value = filterBoardId;
   });
-  updateSubFilterOptions();
+  renderFilterPanels();
 }
 
-function handleBoardFilter(type, value) {
-  if (type === 'board') {
-    filterBoardId = value;
-    filterSubId = '';
-    updateSubFilterOptions();
-  } else {
-    filterSubId = value;
+function handleBoardFilter(value) {
+  filterBoardId = value;
+  filterSubId = '';
+  filterLeafId = '';
+  activeSubId = null;
+  activeLeafId = null;
+  renderAll();
+}
+
+function toggleFilterTier(tier, id) {
+  const path = findNodePath(id);
+  if (!path) return;
+  if (tier === 'sub' && path.level === 'sub') {
+    if (filterSubId === id) {
+      filterSubId = '';
+      filterLeafId = '';
+    } else {
+      filterSubId = id;
+      filterBoardId = path.board.id;
+      if (filterLeafId) {
+        const leafPath = findNodePath(filterLeafId);
+        if (!leafPath || !leafPath.sub || leafPath.sub.id !== id) filterLeafId = '';
+      }
+    }
+  } else if (tier === 'leaf' && path.level === 'leaf') {
+    if (filterLeafId === id) {
+      filterLeafId = '';
+    } else {
+      filterLeafId = id;
+      filterSubId = path.sub.id;
+      filterBoardId = path.board.id;
+    }
   }
-  $$('[data-filter-board]').forEach(select => { select.value = filterBoardId; });
-  $$('[data-filter-sub]').forEach(select => { select.value = filterSubId; });
+  renderAll();
+}
+
+function clearTierFilters() {
+  filterSubId = '';
+  filterLeafId = '';
   renderAll();
 }
 
@@ -469,42 +640,51 @@ function productRowHtml(product) {
     </div>`;
 }
 
-function renderHome() {
-  const keyword = ($('#homeSearch').value || '').trim().toLowerCase();
-  let products = db.products
-    .filter(product => [product.name, product.model, product.spec].some(value => String(value || '').toLowerCase().includes(keyword)))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  if (filterBoardId) products = products.filter(product => {
-    const owner = findBoardBySub(product.boardId);
-    return owner && owner.id === filterBoardId;
-  });
-  if (filterSubId) products = products.filter(product => product.boardId === filterSubId);
-  let html = '';
+function productGroupsHtml(products) {
   const renderBlock = (title, list) => {
     if (!list.length) return '';
     return `<div class="board-group"><h3 class="board-title">${esc(title)}</h3>${list.map(productRowHtml).join('')}</div>`;
   };
-
-  db.boards.forEach(board => {
+  let html = '';
+  const boards = filterBoardId ? db.boards.filter(board => board.id === filterBoardId) : db.boards;
+  boards.forEach(board => {
     const boardProducts = products.filter(product => {
-      const owner = findBoardBySub(product.boardId);
-      return owner && owner.id === board.id;
+      const path = findNodePath(product.boardId);
+      return path && path.board.id === board.id;
     });
     if (!boardProducts.length) return;
-    html += `<div class="board-section"><div class="big-board-title">${esc(board.name)}</div>`;
-    (board.children || []).forEach(sub => {
-      const list = boardProducts.filter(product => product.boardId === sub.id);
-      html += renderBlock(sub.name, list);
+    const subs = filterSubId ? (board.children || []).filter(sub => sub.id === filterSubId) : (board.children || []);
+    let boardHtml = '';
+    subs.forEach(sub => {
+      const leaves = filterLeafId ? (sub.children || []).filter(leaf => leaf.id === filterLeafId) : (sub.children || []);
+      leaves.forEach(leaf => {
+        const list = boardProducts.filter(product => product.boardId === leaf.id);
+        boardHtml += renderBlock(`${sub.name} / ${leaf.name}`, list);
+      });
+      const legacy = boardProducts.filter(product => product.boardId === sub.id);
+      boardHtml += renderBlock(`${sub.name} / 未分类`, legacy);
     });
-    const others = boardProducts.filter(product => !(board.children || []).some(sub => sub.id === product.boardId));
-    html += renderBlock('其他', others);
-    html += '</div>';
+    if (!boardHtml) return;
+    html += `<div class="board-section"><div class="big-board-title">${esc(board.name)}</div>${boardHtml}</div>`;
   });
-
-  const unassigned = products.filter(product => !findBoardBySub(product.boardId));
+  const unassigned = products.filter(product => !findNodePath(product.boardId));
   html += renderBlock('未分类产品', unassigned);
+  return html;
+}
 
-  $('#homeProducts').innerHTML = html || '<div class="empty">暂无产品，请到“产品库”新增或批量导入</div>';
+function renderHome() {
+  const keyword = ($('#homeSearch').value || '').trim().toLowerCase();
+  const sorted = db.products.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  let html = '';
+  if (keyword) {
+    const searched = sorted.filter(product => productMatchesKeyword(product, keyword) && productInSelectedBoard(product));
+    html = `<div class="board-section"><div class="big-board-title">搜索结果（${searched.length}）</div>${
+      searched.length ? searched.map(productRowHtml).join('') : '<div class="empty">当前大板块下没有匹配的搜索结果</div>'
+    }</div>`;
+  } else {
+    html = productGroupsHtml(tierFilteredProducts(sorted));
+  }
+  $('#homeProducts').innerHTML = html || '<div class="empty">当前筛选条件下没有产品，请调整筛选或到“产品库”新增</div>';
   updateHomeBadge();
 }
 
@@ -831,25 +1011,29 @@ async function shareSheetText(order) {
 
 function renderProducts() {
   const keyword = ($('#productSearch').value || '').trim().toLowerCase();
-  let list = db.products
-    .filter(product => [product.name, product.model, product.spec].some(value => String(value || '').toLowerCase().includes(keyword)))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  if (filterBoardId) list = list.filter(product => {
-    const owner = findBoardBySub(product.boardId);
-    return owner && owner.id === filterBoardId;
-  });
-  if (filterSubId) list = list.filter(product => product.boardId === filterSubId);
+  const sorted = db.products.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  let list;
+  if (keyword) {
+    list = sorted.filter(product => productMatchesKeyword(product, keyword) && productInSelectedBoard(product));
+  } else {
+    list = tierFilteredProducts(sorted);
+  }
 
   $('#productCount').textContent = db.products.length;
   $('#productList').innerHTML = list.length
     ? list.map(product => {
       const image = imageCache.get(product.id);
+      const path = findNodePath(product.boardId);
+      const category = path
+        ? [path.board.name, path.sub && path.sub.name, path.leaf && path.leaf.name].filter(Boolean).join(' / ')
+        : '未分类';
       return `
         <div class="list-item" data-pid="${product.id}">
           <div class="item-head">
             ${image ? `<img class="lib-thumb" src="${esc(image)}" alt="">` : ''}
             <div class="grow">
               <div class="item-title">${esc(product.name)}</div>
+              <div class="item-sub">${esc(category)}</div>
               <div class="item-sub">型号 ${esc(product.model || '—')} · 规格 ${esc(product.spec || '—')}</div>
             </div>
             <div class="item-right"><div class="price">¥${money(product.price)}</div></div>
@@ -861,14 +1045,14 @@ function renderProducts() {
           </div>
         </div>`;
     }).join('')
-    : '<div class="empty">暂无产品，点击“新增”或“批量导入产品”</div>';
+    : '<div class="empty">当前筛选条件下没有产品，点击“新增”或“批量导入产品”</div>';
 }
 
 function boardOptions(selectedId) {
-  return db.boards.map(board => `
-    <optgroup label="${esc(board.name)}">
-      ${(board.children || []).map(sub => `<option value="${sub.id}" ${sub.id === selectedId ? 'selected' : ''}>${esc(sub.name)}</option>`).join('')}
-    </optgroup>`).join('');
+  return db.boards.map(board => (board.children || []).map(sub => `
+    <optgroup label="${esc(board.name + ' / ' + sub.name)}">
+      ${(sub.children || []).map(leaf => `<option value="${leaf.id}" ${leaf.id === selectedId ? 'selected' : ''}>${esc(leaf.name)}</option>`).join('')}
+    </optgroup>`).join('')).join('');
 }
 
 function openProductForm(id) {
@@ -878,7 +1062,7 @@ function openProductForm(id) {
     <label class="field"><span>型号</span><input id="fModel" type="text" value="${esc(product ? product.model : '')}" placeholder="例如：6205-2RS"></label>
     <label class="field"><span>规格</span><input id="fSpec" type="text" value="${esc(product ? product.spec : '')}" placeholder="例如：25×52×15"></label>
     <label class="field"><span>单价（元）*</span><input id="fPrice" type="number" min="0" step="0.01" value="${product ? product.price : 0}"></label>
-    <label class="field"><span>所属板块</span><select id="fBoard">${boardOptions(product ? product.boardId : defaultSubId())}</select></label>
+    <label class="field"><span>所属板块</span><select id="fBoard">${boardOptions(product ? product.boardId : defaultLeafId())}</select></label>
     <div class="field-row">
       <label class="field"><span>库存（可选）</span><input id="fStock" type="number" min="0" step="1" value="${product ? product.stock || 0 : 0}"></label>
       <label class="field"><span>单位</span><input id="fUnit" type="text" value="${esc(product ? product.unit || '件' : '件')}"></label>
@@ -899,7 +1083,7 @@ function openProductForm(id) {
       price,
       stock,
       unit: $('#fUnit', modal).value.trim() || '件',
-      boardId: $('#fBoard', modal).value || defaultSubId()
+      boardId: $('#fBoard', modal).value || defaultLeafId()
     };
     if (product) Object.assign(product, fields);
     else db.products.push(Object.assign({ id: uid(), createdAt: Date.now() }, fields));
@@ -972,7 +1156,7 @@ function parseRows(rows) {
       price,
       stock: isFinite(stock) && stock >= 0 ? stock : 0,
       unit: get('unit') || '件',
-      boardId: defaultSubId(),
+      boardId: defaultLeafId(),
       createdAt: Date.now()
     };
   }).filter(Boolean);
@@ -1081,80 +1265,123 @@ function openImageViewer(productId) {
 /* ---------- 板块管理 ---------- */
 
 let activeSubId = null;
+let activeLeafId = null;
 let checkedProducts = new Set();
 let dragState = null;
 let filterBoardId = '';
 let filterSubId = '';
+let filterLeafId = '';
 let statType = 'all';
 let statYear = '';
 let statMonth = '';
 let statDay = '';
 
-function moveProduct(productId, subId) {
+function moveProduct(productId, targetId) {
   const product = db.products.find(item => item.id === productId);
-  if (!product || !findSubBoard(subId)) return;
-  product.boardId = subId;
+  const path = findNodePath(targetId);
+  if (!product || !path) return;
+  let target = targetId;
+  if (path.level === 'sub') target = defaultLeafId(path.sub.id);
+  if (path.level === 'board') target = defaultLeafId(defaultSubId(path.board.id));
+  product.boardId = target;
   saveData();
   renderAll();
-  toast('产品已移动到「' + findSubBoard(subId).name + '」');
+  toast('产品已移动到「' + nodeName(target) + '」');
+}
+
+function boardProductRow(product) {
+  return `
+    <div class="board-product" data-product="${product.id}">
+      <span class="drag-handle" data-drag="${product.id}" aria-label="拖动">⋮⋮</span>
+      <input type="checkbox" data-check="${product.id}" ${checkedProducts.has(product.id) ? 'checked' : ''} aria-label="选择产品">
+      <span class="grow"><strong>${esc(product.name)}</strong><small>${esc(product.model || '')} ${esc(product.spec || '')}</small></span>
+      <span class="price">¥${money(product.price)}</span>
+      <button class="mini-btn" data-edit-product="${product.id}">编辑</button>
+    </div>`;
 }
 
 function renderBoardProducts(board) {
-  const subs = filterSubId ? (board.children || []).filter(sub => sub.id === filterSubId) : (board.children || []);
-  const list = db.products.filter(product => subs.some(sub => sub.id === product.boardId));
-  if (!list.length) return '<div class="empty">该板块暂无产品，可把产品拖到上方子板块</div>';
-  return subs.map(sub => {
-    const products = list.filter(product => product.boardId === sub.id);
-    if (!products.length) return '';
-    return `<div class="board-product-sub">${esc(sub.name)}</div>` + products.map(product => `
-      <div class="board-product" data-product="${product.id}">
-        <span class="drag-handle" data-drag="${product.id}" aria-label="拖动">⋮⋮</span>
-        <input type="checkbox" data-check="${product.id}" ${checkedProducts.has(product.id) ? 'checked' : ''} aria-label="选择产品">
-        <span class="grow"><strong>${esc(product.name)}</strong><small>${esc(product.model || '')} ${esc(product.spec || '')}</small></span>
-        <span class="price">¥${money(product.price)}</span>
-        <button class="mini-btn" data-edit-product="${product.id}">编辑</button>
-      </div>`).join('');
-  }).join('');
+  const activeSubPath = activeSubId ? findNodePath(activeSubId) : null;
+  const ownActiveSub = activeSubPath && activeSubPath.board.id === board.id ? activeSubId : '';
+  const activeLeafPath = activeLeafId ? findNodePath(activeLeafId) : null;
+  const subs = ownActiveSub ? (board.children || []).filter(sub => sub.id === ownActiveSub) : (board.children || []);
+  let html = '';
+  subs.forEach(sub => {
+    const ownActiveLeaf = activeLeafPath && activeLeafPath.sub && activeLeafPath.sub.id === sub.id ? activeLeafId : '';
+    const leaves = ownActiveLeaf ? (sub.children || []).filter(leaf => leaf.id === ownActiveLeaf) : (sub.children || []);
+    leaves.forEach(leaf => {
+      const list = db.products.filter(product => product.boardId === leaf.id);
+      if (list.length) html += `<div class="board-product-sub">${esc(sub.name)} / ${esc(leaf.name)}</div>` + list.map(boardProductRow).join('');
+    });
+    const legacy = db.products.filter(product => product.boardId === sub.id);
+    if (legacy.length) html += `<div class="board-product-sub">${esc(sub.name)} / 未分类</div>` + legacy.map(boardProductRow).join('');
+  });
+  return html || '<div class="empty">当前菜单下暂无产品，可把产品拖到上方菜单</div>';
 }
 
 function renderBoardTree() {
-  if (!activeSubId || !findSubBoard(activeSubId)) activeSubId = defaultSubId();
+  if (filterBoardId && activeSubId) {
+    const path = findNodePath(activeSubId);
+    if (!path || !path.board || path.board.id !== filterBoardId) {
+      activeSubId = '';
+      activeLeafId = '';
+    }
+  }
+  if (activeSubId === null || (activeSubId && !findSubBoard(activeSubId))) activeSubId = defaultSubId(filterBoardId);
+  if (activeLeafId) {
+    const leafPath = findNodePath(activeLeafId);
+    if (!leafPath || !leafPath.sub || leafPath.sub.id !== activeSubId) activeLeafId = '';
+  }
   const boards = filterBoardId ? db.boards.filter(board => board.id === filterBoardId) : db.boards;
-  $('#boardTree').innerHTML = boards.map(board => `
-    <div class="board-section">
-      <div class="big-board-head" data-board="${board.id}">
-        <strong>${esc(board.name)}</strong>
-        <span>
-          <button class="mini-btn" data-edit-board="${board.id}">编辑</button>
-          <button class="mini-btn danger" data-del-board="${board.id}">删除</button>
-        </span>
-      </div>
-      <div class="sub-chips">
-        ${(board.children || []).map(sub => `
-          <span class="chip-wrap">
-            <button class="sub-chip ${sub.id === activeSubId ? 'active' : ''}" data-subboard="${sub.id}">${esc(sub.name)}</button>
-            <button class="chip-mini" data-manage-sub="${board.id}" aria-label="管理子板块">⋯</button>
-          </span>`).join('')}
-        <button class="sub-chip add" data-add-sub="${board.id}">＋ 子板块</button>
-      </div>
-      ${renderBoardProducts(board)}
-    </div>`).join('');
+  $('#boardTree').innerHTML = boards.map(board => {
+    const boardActiveSub = activeSubId && findNodePath(activeSubId) && findNodePath(activeSubId).board.id === board.id ? activeSubId : '';
+    const sub = boardActiveSub ? findSubBoard(boardActiveSub) : null;
+    return `
+      <div class="board-section">
+        <div class="big-board-head" data-board="${board.id}">
+          <strong>${esc(board.name)}</strong>
+          <span>
+            <button class="mini-btn" data-edit-board="${board.id}">编辑</button>
+            <button class="mini-btn danger" data-del-board="${board.id}">删除</button>
+          </span>
+        </div>
+        <div class="tier-label">二级菜单</div>
+        <div class="sub-chips">
+          ${(board.children || []).map(item => `
+            <span class="chip-wrap">
+              <button class="sub-chip ${item.id === boardActiveSub ? 'active' : ''}" data-subboard="${item.id}">${esc(item.name)}</button>
+              <button class="chip-mini" data-manage-sub="${item.id}" aria-label="管理二级菜单">⋯</button>
+            </span>`).join('')}
+          <button class="sub-chip add" data-add-sub="${board.id}">＋ 二级菜单</button>
+        </div>
+        <div class="tier-label">三级菜单</div>
+        <div class="leaf-chips">
+          ${sub ? (sub.children || []).map(leaf => `
+            <span class="chip-wrap">
+              <button class="leaf-chip ${leaf.id === activeLeafId ? 'active' : ''}" data-leafboard="${leaf.id}">${esc(leaf.name)}</button>
+              <button class="chip-mini" data-manage-leaf="${leaf.id}" aria-label="管理三级菜单">⋯</button>
+            </span>`).join('') : '<span class="muted">先点一个二级菜单</span>'}
+          ${sub ? `<button class="leaf-chip add" data-add-leaf="${sub.id}">＋ 三级菜单</button>` : ''}
+        </div>
+        ${renderBoardProducts(board)}
+      </div>`;
+  }).join('');
 }
 
 function openBoardForm(id) {
   const board = id ? db.boards.find(item => item.id === id) : null;
   const modal = openModal(board ? '编辑大板块' : '新增大板块', `
-    <label class="field"><span>板块名称 *</span><input id="bName" type="text" value="${esc(board ? board.name : '')}" placeholder="例如：轴承类"></label>`,
+    <label class="field"><span>板块名称 *</span><input id="bName" type="text" value="${esc(board ? board.name : '')}" placeholder="例如：北京朝亚器械"></label>`,
     `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveBoard">保存</button>`);
   $('#saveBoard', modal).addEventListener('click', () => {
     const name = $('#bName', modal).value.trim();
     if (!name) return toast('请输入板块名称');
     if (board) board.name = name;
-    else db.boards.push({ id: uid(), name, children: [{ id: uid(), name: '默认子板块' }] });
+    else db.boards.push({ id: uid(), name, children: [{ id: uid(), name: '默认子板块', children: [{ id: uid(), name: '默认三级' }] }] });
     saveData();
     modal.remove();
     renderAll();
-    toast('板块已保存');
+    toast('大板块已保存');
   });
 }
 
@@ -1162,73 +1389,131 @@ function openSubBoardForm(boardId, id) {
   const board = db.boards.find(item => item.id === boardId);
   if (!board) return;
   const sub = id ? (board.children || []).find(item => item.id === id) : null;
-  const modal = openModal(sub ? '编辑子板块' : '新增子板块', `
-    <label class="field"><span>子板块名称 *</span><input id="sName" type="text" value="${esc(sub ? sub.name : '')}" placeholder="例如：深沟球轴承"></label>`,
+  const modal = openModal(sub ? '编辑二级菜单' : '新增二级菜单', `
+    <label class="field"><span>二级菜单名称 *</span><input id="sName" type="text" value="${esc(sub ? sub.name : '')}" placeholder="例如：种植器械"></label>`,
     `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveSub">保存</button>`);
   $('#saveSub', modal).addEventListener('click', () => {
     const name = $('#sName', modal).value.trim();
-    if (!name) return toast('请输入子板块名称');
+    if (!name) return toast('请输入二级菜单名称');
     if (sub) sub.name = name;
-    else board.children.push({ id: uid(), name });
+    else board.children.push({ id: uid(), name, children: [{ id: uid(), name: '默认三级' }] });
     saveData();
     modal.remove();
     renderAll();
-    toast('子板块已保存');
+    toast('二级菜单已保存');
   });
 }
 
-function openSubBoardManager(boardId) {
-  const board = db.boards.find(item => item.id === boardId);
-  if (!board) return;
-  const modal = openModal('管理子板块 · ' + board.name, `
-    ${(board.children || []).map(sub => `
+function openLeafBoardForm(subId, id) {
+  const sub = findSubBoard(subId);
+  if (!sub) return;
+  if (!Array.isArray(sub.children)) sub.children = [];
+  const leaf = id ? sub.children.find(item => item.id === id) : null;
+  const modal = openModal(leaf ? '编辑三级菜单' : '新增三级菜单', `
+    <label class="field"><span>三级菜单名称 *</span><input id="lName" type="text" value="${esc(leaf ? leaf.name : '')}" placeholder="例如：种植剪"></label>`,
+    `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveLeaf">保存</button>`);
+  $('#saveLeaf', modal).addEventListener('click', () => {
+    const name = $('#lName', modal).value.trim();
+    if (!name) return toast('请输入三级菜单名称');
+    if (leaf) leaf.name = name;
+    else sub.children.push({ id: uid(), name });
+    saveData();
+    modal.remove();
+    renderAll();
+    toast('三级菜单已保存');
+  });
+}
+
+function openSubBoardManager(subId) {
+  const sub = findSubBoard(subId);
+  if (!sub) return;
+  const path = findNodePath(subId);
+  const modal = openModal('管理二级菜单 · ' + sub.name, `
+    <div class="manage-row">
+      <span class="grow">${esc(sub.name)}</span>
+      <button class="mini-btn" data-action="edit-sub">编辑</button>
+      <button class="mini-btn danger" data-action="del-sub">删除</button>
+    </div>
+    <div class="tier-label">三级菜单</div>
+    ${(sub.children || []).map(leaf => `
       <div class="manage-row">
-        <span class="grow">${esc(sub.name)}</span>
-        <button class="mini-btn" data-edit="${sub.id}">编辑</button>
-        <button class="mini-btn danger" data-del="${sub.id}">删除</button>
-      </div>`).join('')}`);
+        <span class="grow">${esc(leaf.name)}</span>
+        <button class="mini-btn" data-action="edit-leaf" data-id="${leaf.id}">编辑</button>
+        <button class="mini-btn danger" data-action="del-leaf" data-id="${leaf.id}">删除</button>
+      </div>`).join('')}
+    <button class="btn ghost block" data-action="add-leaf">＋ 三级菜单</button>`);
   modal.addEventListener('click', event => {
-    const edit = event.target.closest('[data-edit]');
-    const del = event.target.closest('[data-del]');
-    if (edit) { modal.remove(); openSubBoardForm(boardId, edit.dataset.edit); }
-    if (del) { modal.remove(); deleteSubBoard(boardId, del.dataset.del); }
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    const action = button.dataset.action;
+    if (action === 'edit-sub') { modal.remove(); openSubBoardForm(path.board.id, subId); }
+    if (action === 'del-sub') { modal.remove(); deleteSubBoard(subId); }
+    if (action === 'add-leaf') { modal.remove(); openLeafBoardForm(subId, null); }
+    if (action === 'edit-leaf') { modal.remove(); openLeafBoardForm(subId, button.dataset.id); }
+    if (action === 'del-leaf') { modal.remove(); deleteLeafBoard(subId, button.dataset.id); }
   });
 }
 
 function deleteBoard(id) {
   if (db.boards.length <= 1) return toast('至少要保留一个大板块');
   if (!confirm('确定删除该大板块？旗下产品会移到其他板块。')) return;
-  const board = db.boards.find(item => item.id === id);
-  const target = db.boards.find(item => item.id !== id).children[0].id;
+  const targetBoard = db.boards.find(item => item.id !== id);
+  const target = targetBoard.children[0].children[0].id;
   db.products.forEach(product => {
-    if ((board.children || []).some(sub => sub.id === product.boardId)) product.boardId = target;
+    const path = findNodePath(product.boardId);
+    if (path && path.board.id === id) product.boardId = target;
   });
   db.boards = db.boards.filter(item => item.id !== id);
-  activeSubId = target;
+  if (filterBoardId === id) { filterBoardId = ''; filterSubId = ''; filterLeafId = ''; }
+  activeSubId = targetBoard.children[0].id;
+  activeLeafId = target;
   saveData();
   renderAll();
   toast('大板块已删除');
 }
 
-function deleteSubBoard(boardId, subId) {
-  const board = db.boards.find(item => item.id === boardId);
-  if (!board || board.children.length <= 1) return toast('至少要保留一个子板块');
-  if (!confirm('确定删除该子板块？产品会移到同板块的其他子板块。')) return;
-  const target = board.children.find(item => item.id !== subId).id;
-  db.products.forEach(product => { if (product.boardId === subId) product.boardId = target; });
+function deleteSubBoard(subId) {
+  const path = findNodePath(subId);
+  if (!path || !path.board) return;
+  const board = path.board;
+  if (board.children.length <= 1) return toast('至少要保留一个二级菜单');
+  if (!confirm('确定删除该二级菜单？产品会移到同板块的其他菜单。')) return;
+  const targetSub = board.children.find(item => item.id !== subId);
+  const target = targetSub.children[0].id;
+  db.products.forEach(product => {
+    const productPath = findNodePath(product.boardId);
+    if (productPath && productPath.sub && productPath.sub.id === subId) product.boardId = target;
+  });
   board.children = board.children.filter(item => item.id !== subId);
-  activeSubId = target;
+  if (filterSubId === subId) { filterSubId = ''; filterLeafId = ''; }
+  activeSubId = targetSub.id;
+  activeLeafId = target;
   saveData();
   renderAll();
-  toast('子板块已删除');
+  toast('二级菜单已删除');
+}
+
+function deleteLeafBoard(subId, leafId) {
+  const sub = findSubBoard(subId);
+  if (!sub) return;
+  if (!Array.isArray(sub.children) || sub.children.length <= 1) return toast('至少要保留一个三级菜单');
+  if (!confirm('确定删除该三级菜单？产品会移到同二级菜单的其他三级菜单。')) return;
+  const target = sub.children.find(item => item.id !== leafId).id;
+  db.products.forEach(product => { if (product.boardId === leafId) product.boardId = target; });
+  sub.children = sub.children.filter(item => item.id !== leafId);
+  if (filterLeafId === leafId) filterLeafId = '';
+  activeLeafId = target;
+  saveData();
+  renderAll();
+  toast('三级菜单已删除');
 }
 
 function openBulkMove() {
   const ids = Array.from(checkedProducts);
   if (!ids.length) return toast('请先勾选要移动的产品');
-  const modal = openModal('批量移动到板块', `
-    <p class="hint">已选 ${ids.length} 个产品，请选择目标子板块。</p>
-    <select id="moveTarget">${boardOptions(defaultSubId())}</select>`,
+  const modal = openModal('批量移动到三级菜单', `
+    <p class="hint">已选 ${ids.length} 个产品，请选择目标三级菜单。</p>
+    <select id="moveTarget">${boardOptions(defaultLeafId())}</select>`,
     `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="doMove">移动</button>`);
   $('#doMove', modal).addEventListener('click', () => {
     const target = $('#moveTarget', modal).value;
@@ -1265,12 +1550,16 @@ function initDrag() {
     }
     dragState.ghost.style.left = (event.clientX + 12) + 'px';
     dragState.ghost.style.top = (event.clientY + 12) + 'px';
-    $$('.sub-chip').forEach(chip => chip.classList.remove('drop-target'));
+    $$('.sub-chip, .leaf-chip').forEach(chip => chip.classList.remove('drop-target'));
     const element = document.elementFromPoint(event.clientX, event.clientY);
-    const chip = element && element.closest('[data-subboard]');
-    if (chip) {
-      chip.classList.add('drop-target');
-      dragState.target = chip.dataset.subboard;
+    const subChip = element && element.closest('[data-subboard]');
+    const leafChip = element && element.closest('[data-leafboard]');
+    if (subChip) {
+      subChip.classList.add('drop-target');
+      dragState.target = subChip.dataset.subboard;
+    } else if (leafChip) {
+      leafChip.classList.add('drop-target');
+      dragState.target = leafChip.dataset.leafboard;
     } else {
       dragState.target = null;
     }
@@ -1279,7 +1568,7 @@ function initDrag() {
     if (!dragState) return;
     if (dragState.active && dragState.target) moveProduct(dragState.id, dragState.target);
     if (dragState.ghost) dragState.ghost.remove();
-    $$('.sub-chip').forEach(chip => chip.classList.remove('drop-target'));
+    $$('.sub-chip, .leaf-chip').forEach(chip => chip.classList.remove('drop-target'));
     dragState = null;
   });
   document.addEventListener('pointercancel', () => {
@@ -1540,7 +1829,10 @@ function renderDiscountSettings() {
   $('#discountPercent').value = rule.percent;
   $('#discountBoards').innerHTML = db.boards.map(board => `
     <label class="check-line"><input type="checkbox" data-rule-board="${board.id}" ${rule.boardIds.includes(board.id) ? 'checked' : ''}> ${esc(board.name)}（整个大板块）</label>
-    ${(board.children || []).map(sub => `<label class="check-line sub"><input type="checkbox" data-rule-sub="${sub.id}" ${rule.boardIds.includes(sub.id) ? 'checked' : ''}> ${esc(sub.name)}</label>`).join('')}
+    ${(board.children || []).map(sub => `
+      <label class="check-line sub"><input type="checkbox" data-rule-sub="${sub.id}" ${rule.boardIds.includes(sub.id) ? 'checked' : ''}> ${esc(sub.name)}（整个二级菜单）</label>
+      ${(sub.children || []).map(leaf => `<label class="check-line leaf"><input type="checkbox" data-rule-leaf="${leaf.id}" ${rule.boardIds.includes(leaf.id) ? 'checked' : ''}> ${esc(leaf.name)}</label>`).join('')}
+    `).join('')}
   `).join('');
 }
 
@@ -1628,8 +1920,19 @@ function switchTab(tab) {
 
 function bindEvents() {
   $$('.tab').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
-  $$('[data-filter-board]').forEach(select => select.addEventListener('change', event => handleBoardFilter('board', event.target.value)));
-  $$('[data-filter-sub]').forEach(select => select.addEventListener('change', event => handleBoardFilter('sub', event.target.value)));
+  $$('[data-filter-board]').forEach(select => select.addEventListener('change', event => handleBoardFilter(event.target.value)));
+  document.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-filter-toggle]');
+    if (toggle) {
+      const panel = $(`[data-filter-panel="${toggle.dataset.filterToggle}"]`);
+      if (panel) panel.hidden = !panel.hidden;
+      return;
+    }
+    const chip = event.target.closest('[data-filter-tier]');
+    if (chip) return toggleFilterTier(chip.dataset.filterTier, chip.dataset.filterId);
+    const clear = event.target.closest('[data-clear-tier-filters]');
+    if (clear) return clearTierFilters();
+  });
   $('#homeSearch').addEventListener('input', renderHome);
   $('#productSearch').addEventListener('input', renderProducts);
 
@@ -1752,11 +2055,54 @@ function bindEvents() {
   $('#bulkMove').addEventListener('click', openBulkMove);
   $('#boardTree').addEventListener('click', event => {
     const sub = event.target.closest('[data-subboard]');
-    if (sub) { activeSubId = sub.dataset.subboard; renderBoardTree(); return; }
+    if (sub) {
+      const id = sub.dataset.subboard;
+      if (activeSubId === id) {
+        activeSubId = '';
+        activeLeafId = '';
+        filterSubId = '';
+        filterLeafId = '';
+      } else {
+        activeSubId = id;
+        activeLeafId = '';
+        filterSubId = id;
+        filterLeafId = '';
+        const path = findNodePath(id);
+        if (path) filterBoardId = path.board.id;
+      }
+      renderAll();
+      return;
+    }
+    const leaf = event.target.closest('[data-leafboard]');
+    if (leaf) {
+      const id = leaf.dataset.leafboard;
+      if (activeLeafId === id) {
+        activeLeafId = '';
+        filterLeafId = '';
+      } else {
+        activeLeafId = id;
+        filterLeafId = id;
+        const path = findNodePath(id);
+        if (path) {
+          filterBoardId = path.board.id;
+          filterSubId = path.sub.id;
+          activeSubId = path.sub.id;
+        }
+      }
+      renderAll();
+      return;
+    }
     const addSub = event.target.closest('[data-add-sub]');
     if (addSub) return openSubBoardForm(addSub.dataset.addSub, null);
+    const addLeaf = event.target.closest('[data-add-leaf]');
+    if (addLeaf) return openLeafBoardForm(addLeaf.dataset.addLeaf, null);
     const manageSub = event.target.closest('[data-manage-sub]');
     if (manageSub) return openSubBoardManager(manageSub.dataset.manageSub);
+    const manageLeaf = event.target.closest('[data-manage-leaf]');
+    if (manageLeaf) {
+      const path = findNodePath(manageLeaf.dataset.manageLeaf);
+      return path && path.sub ? openSubBoardManager(path.sub.id) : null;
+    }
     const editBoard = event.target.closest('[data-edit-board]');
     if (editBoard) return openBoardForm(editBoard.dataset.editBoard);
     const delBoard = event.target.closest('[data-del-board]');
@@ -1778,6 +2124,7 @@ function bindEvents() {
     const boardIds = [];
     $$('[data-rule-board]').forEach(input => { if (input.checked) boardIds.push(input.dataset.ruleBoard); });
     $$('[data-rule-sub]').forEach(input => { if (input.checked) boardIds.push(input.dataset.ruleSub); });
+    $$('[data-rule-leaf]').forEach(input => { if (input.checked) boardIds.push(input.dataset.ruleLeaf); });
     db.settings.discount = { enabled: $('#discountEnabled').checked, percent, boardIds };
     saveData();
     renderAll();
