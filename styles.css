@@ -360,6 +360,26 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .check-line.sub { padding-left: 20px; color: var(--muted); }
 .discount-boards { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 8px 0 10px; }
 
+/* 盖章与记录详情按钮 */
+.stamp {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+  transform: rotate(-6deg);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.stamp.paid { color: #dc2626; }
+.stamp.return { color: #ea580c; }
+.stamp.exchange { color: #7c3aed; }
+.detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.modal-foot { flex-wrap: wrap; }
+.modal-foot .btn { flex: 1 1 30%; font-size: 13px; padding: 9px; min-height: 38px; }
+
 /* 板块筛选 */
 .filter-bar { display: flex; gap: 10px; }
 .filter-bar label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }

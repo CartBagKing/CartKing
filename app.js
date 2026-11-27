@@ -72,6 +72,38 @@ function defaultBoards() {
   return [{ id: uid(), name: '默认板块', children: [sub] }];
 }
 
+function typeFactor(type) {
+  if (type === '退货') return -1;
+  if (type === '换货') return 0;
+  return 1;
+}
+
+function itemValues(item) {
+  const qty = Number(item.qty) || 0;
+  const price = Number(item.price) || 0;
+  const original = Number(item.originalPrice != null ? item.originalPrice : price) || 0;
+  const type = item.type || '收货';
+  const factor = typeFactor(type);
+  return {
+    qty,
+    price,
+    original,
+    type,
+    factor,
+    lineTotal: Math.round(price * qty * factor * 100) / 100,
+    originalTotal: original * qty,
+    savings: Math.max(0, Math.round((original - price) * qty * 100) / 100)
+  };
+}
+
+function recalcOrder(order) {
+  const values = (order.items || []).map(itemValues);
+  order.originalTotal = Math.round(values.reduce((sum, value) => sum + value.originalTotal, 0) * 100) / 100;
+  order.savingsTotal = Math.round(values.reduce((sum, value) => sum + value.savings, 0) * 100) / 100;
+  order.total = Math.round(values.reduce((sum, value) => sum + value.lineTotal, 0) * 100) / 100;
+  return order;
+}
+
 function normalizeData(parsed) {
   const data = parsed && typeof parsed === 'object' ? parsed : {};
   const products = Array.isArray(data.products) ? data.products : [];
@@ -87,7 +119,19 @@ function normalizeData(parsed) {
   const settings = Object.assign({ discount: { enabled: false, percent: 85, boardIds: [] } }, data.settings || {});
   settings.discount = Object.assign({ enabled: false, percent: 85, boardIds: [] }, settings.discount || {});
   if (!Array.isArray(settings.discount.boardIds)) settings.discount.boardIds = [];
-  return { products, orders: Array.isArray(data.orders) ? data.orders : [], boards, settings };
+  const orders = Array.isArray(data.orders) ? data.orders : [];
+  orders.forEach(order => {
+    order.paid = !!order.paid;
+    (order.items || []).forEach(item => {
+      if (!item.type) item.type = '收货';
+      item.originalPrice = item.originalPrice != null ? item.originalPrice : Number(item.price) || 0;
+      item.lineTotal = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * typeFactor(item.type) * 100) / 100;
+      item.originalTotal = item.originalPrice * (Number(item.qty) || 0);
+      item.savings = Math.max(0, Math.round((item.originalPrice - (Number(item.price) || 0)) * (Number(item.qty) || 0) * 100) / 100);
+    });
+    recalcOrder(order);
+  });
+  return { products, orders, boards, settings };
 }
 
 function loadData() {
@@ -201,6 +245,8 @@ function sheetItems() {
       const originalPrice = Number(product.price) || 0;
       const rate = discountRate(product);
       const price = Math.round(originalPrice * rate * 100) / 100;
+      const type = info.type || '收货';
+      const factor = typeFactor(type);
       return {
         productId: product.id,
         name: product.name,
@@ -211,11 +257,12 @@ function sheetItems() {
         discountRate: rate,
         price,
         qty,
-        type: info.type || '收货',
+        type,
+        factor,
         remark: info.remark || '',
-        lineTotal: price * qty,
+        lineTotal: Math.round(price * qty * factor * 100) / 100,
         originalTotal: originalPrice * qty,
-        savings: (originalPrice - price) * qty
+        savings: Math.max(0, Math.round((originalPrice - price) * qty * 100) / 100)
       };
     });
 }
@@ -471,7 +518,10 @@ function renderSheet() {
   $('#sheetItems').innerHTML = items.length
     ? items.map(item => `
       <div class="sheet-item" data-pid="${item.productId}">
-        <div class="si-head"><span class="si-name">${esc(item.name)}</span><span class="badge">${esc(item.type)}</span></div>
+        <div class="si-head">
+          <span class="si-name">${esc(item.name)}</span>
+          ${item.type === '收货' ? `<span class="badge">收货</span>` : `<span class="stamp ${item.type === '退货' ? 'return' : 'exchange'}">${item.type}</span>`}
+        </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
           <span>${item.qty}${esc(item.unit)} × 原价 ¥${money(item.originalPrice)}</span>
@@ -1148,7 +1198,7 @@ function renderRecords() {
       <div class="list-item" data-order="${order.id}">
         <div class="item-head">
           <div>
-            <div class="item-title">${esc(order.no)}</div>
+            <div class="item-title">${esc(order.no)} ${order.paid ? '<span class="stamp paid">已付款</span>' : ''}</div>
             <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品</div>
           </div>
           <div class="item-right"><div class="price">¥${money(order.total)}</div></div>
@@ -1157,30 +1207,83 @@ function renderRecords() {
     : '<div class="empty">还没有保存的清单</div>';
 }
 
+function loadOrderIntoSheet(order) {
+  sheet = {
+    id: order.id,
+    no: order.no,
+    date: order.date || todayStr(),
+    customer: Object.assign({ name: '', address: '', recipient: '', phone: '' }, order.customer || {}),
+    qty: {},
+    createdAt: order.createdAt || Date.now()
+  };
+  let skipped = 0;
+  (order.items || []).forEach(item => {
+    let product = db.products.find(p => p.id === item.productId);
+    if (!product) {
+      product = db.products.find(p => p.name === item.name && (p.model || '') === (item.model || '') && (p.spec || '') === (item.spec || ''));
+    }
+    if (!product) { skipped++; return; }
+    sheet.qty[product.id] = {
+      qty: Number(item.qty) || 1,
+      type: item.type || '收货',
+      remark: item.remark || ''
+    };
+  });
+  saveSheetState();
+  renderAll();
+  switchTab('sheet');
+  toast('已载入清单，可修改后保存' + (skipped ? `（跳过 ${skipped} 个已删除产品）` : ''));
+}
+
 function openRecord(orderId) {
   const order = db.orders.find(item => item.id === orderId);
   if (!order) return;
+  recalcOrder(order);
   const customer = order.customer || {};
   const modal = openModal('清单 ' + order.no, `
+    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong><span id="paidStamp" class="stamp paid" style="display:${order.paid ? 'inline-block' : 'none'}">已付款</span></div>
     <div class="detail-row"><span>日期</span><span>${esc(order.date)}</span></div>
     <div class="detail-row"><span>客户名称</span><span>${esc(customer.name || '—')}</span></div>
     <div class="detail-row"><span>收货地址</span><span>${esc(customer.address || '—')}</span></div>
     <div class="detail-row"><span>收货人</span><span>${esc(customer.recipient || '—')}</span></div>
     <div class="detail-row"><span>联系方式</span><span>${esc(customer.phone || '—')}</span></div>
     <div style="border-top:1px solid var(--line);margin:8px 0"></div>
-    ${order.items.map(item => `
+    ${order.items.map(item => {
+      const value = itemValues(item);
+      return `
       <div class="detail-line">
-        <div class="item-title">${esc(item.name)} <span class="badge">${esc(item.type || '收货')}</span></div>
+        <div class="item-title">
+          ${esc(item.name)}
+          ${value.type === '收货' ? `<span class="badge">收货</span>` : `<span class="stamp ${value.type === '退货' ? 'return' : 'exchange'}">${value.type}</span>`}
+        </div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
-        <div class="detail-row"><span>${item.qty}${esc(item.unit || '')} × 原价 ¥${money(item.originalPrice)} <span class="discount-price">折后 ¥${money(item.price)}</span></span><span class="price">¥${money(item.lineTotal)}</span></div>
-        ${item.savings > 0 ? `<div class="item-sub">优惠 ¥${money(item.savings)}</div>` : ''}
+        <div class="detail-row"><span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span></div>
+        ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
         ${item.remark ? `<div class="item-sub">备注：${esc(item.remark)}</div>` : ''}
-      </div>`).join('')}
+      </div>`;
+    }).join('')}
     <div class="detail-row"><span>原价合计</span><span>¥${money(order.originalTotal || 0)}</span></div>
     <div class="detail-row"><span>优惠金额</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
     <div class="detail-row"><span>总金额</span><span class="price">¥${money(order.total)}</span></div>`,
-    `<button class="btn ghost" data-close>关闭</button><button class="btn ghost" id="recordText">文本</button><button class="btn primary" id="recordImage">图片</button><button class="btn danger" id="recordDelete">删除</button>`);
+    `<button class="btn ghost" data-close>关闭</button>
+     <button class="btn ghost" id="recordEdit">跳转到清单</button>
+     <button class="btn ghost" id="recordPaid">${order.paid ? '取消已付款' : '标记已付款'}</button>
+     <button class="btn ghost" id="recordText">文本</button>
+     <button class="btn primary" id="recordImage">图片</button>
+     <button class="btn danger" id="recordDelete">删除</button>`);
 
+  $('#recordPaid', modal).addEventListener('click', event => {
+    order.paid = !order.paid;
+    saveData();
+    $('#paidStamp', modal).style.display = order.paid ? 'inline-block' : 'none';
+    event.target.textContent = order.paid ? '取消已付款' : '标记已付款';
+    renderAll();
+    toast(order.paid ? '已标记为已付款' : '已取消已付款');
+  });
+  $('#recordEdit', modal).addEventListener('click', () => {
+    modal.remove();
+    loadOrderIntoSheet(order);
+  });
   $('#recordText', modal).addEventListener('click', () => openTextModal(buildSheetText(order)));
   $('#recordImage', modal).addEventListener('click', () => downloadSheetImage(order));
   $('#recordDelete', modal).addEventListener('click', () => {
@@ -1359,8 +1462,7 @@ function bindEvents() {
     if (info) {
       info.type = select.value;
       saveSheetState();
-      const badge = $('.badge', select.closest('.sheet-item'));
-      if (badge) badge.textContent = select.value;
+      renderSheet();
     }
   });
 
