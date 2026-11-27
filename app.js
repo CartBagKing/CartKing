@@ -337,6 +337,49 @@ async function compressImage(file) {
   return canvas.toDataURL('image/jpeg', 0.72);
 }
 
+/* ---------- 板块筛选 ---------- */
+
+function validateBoardFilters() {
+  if (filterBoardId && !db.boards.some(board => board.id === filterBoardId)) {
+    filterBoardId = '';
+    filterSubId = '';
+  }
+  if (filterSubId && !findSubBoard(filterSubId)) filterSubId = '';
+}
+
+function updateSubFilterOptions() {
+  const board = db.boards.find(item => item.id === filterBoardId);
+  $$('[data-filter-sub]').forEach(select => {
+    select.innerHTML = '<option value="">全部子板块</option>' +
+      (board ? (board.children || []).map(sub => `<option value="${sub.id}">${esc(sub.name)}</option>`).join('') : '');
+    select.value = filterSubId;
+    select.disabled = !board;
+  });
+}
+
+function populateBoardFilters() {
+  validateBoardFilters();
+  $$('[data-filter-board]').forEach(select => {
+    select.innerHTML = '<option value="">全部大板块</option>' +
+      db.boards.map(board => `<option value="${board.id}">${esc(board.name)}</option>`).join('');
+    select.value = filterBoardId;
+  });
+  updateSubFilterOptions();
+}
+
+function handleBoardFilter(type, value) {
+  if (type === 'board') {
+    filterBoardId = value;
+    filterSubId = '';
+    updateSubFilterOptions();
+  } else {
+    filterSubId = value;
+  }
+  $$('[data-filter-board]').forEach(select => { select.value = filterBoardId; });
+  $$('[data-filter-sub]').forEach(select => { select.value = filterSubId; });
+  renderAll();
+}
+
 /* ---------- 主界面：产品数量 ---------- */
 
 function productRowHtml(product) {
@@ -372,9 +415,14 @@ function productRowHtml(product) {
 
 function renderHome() {
   const keyword = ($('#homeSearch').value || '').trim().toLowerCase();
-  const products = db.products
+  let products = db.products
     .filter(product => [product.name, product.model, product.spec].some(value => String(value || '').toLowerCase().includes(keyword)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (filterBoardId) products = products.filter(product => {
+    const owner = findBoardBySub(product.boardId);
+    return owner && owner.id === filterBoardId;
+  });
+  if (filterSubId) products = products.filter(product => product.boardId === filterSubId);
   let html = '';
   const renderBlock = (title, list) => {
     if (!list.length) return '';
@@ -638,9 +686,14 @@ async function shareSheetText(order) {
 
 function renderProducts() {
   const keyword = ($('#productSearch').value || '').trim().toLowerCase();
-  const list = db.products
+  let list = db.products
     .filter(product => [product.name, product.model, product.spec].some(value => String(value || '').toLowerCase().includes(keyword)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (filterBoardId) list = list.filter(product => {
+    const owner = findBoardBySub(product.boardId);
+    return owner && owner.id === filterBoardId;
+  });
+  if (filterSubId) list = list.filter(product => product.boardId === filterSubId);
 
   $('#productCount').textContent = db.products.length;
   $('#productList').innerHTML = list.length
@@ -885,6 +938,8 @@ function openImageViewer(productId) {
 let activeSubId = null;
 let checkedProducts = new Set();
 let dragState = null;
+let filterBoardId = '';
+let filterSubId = '';
 
 function moveProduct(productId, subId) {
   const product = db.products.find(item => item.id === productId);
@@ -896,9 +951,10 @@ function moveProduct(productId, subId) {
 }
 
 function renderBoardProducts(board) {
-  const list = db.products.filter(product => (board.children || []).some(sub => sub.id === product.boardId));
+  const subs = filterSubId ? (board.children || []).filter(sub => sub.id === filterSubId) : (board.children || []);
+  const list = db.products.filter(product => subs.some(sub => sub.id === product.boardId));
   if (!list.length) return '<div class="empty">该板块暂无产品，可把产品拖到上方子板块</div>';
-  return (board.children || []).map(sub => {
+  return subs.map(sub => {
     const products = list.filter(product => product.boardId === sub.id);
     if (!products.length) return '';
     return `<div class="board-product-sub">${esc(sub.name)}</div>` + products.map(product => `
@@ -914,7 +970,8 @@ function renderBoardProducts(board) {
 
 function renderBoardTree() {
   if (!activeSubId || !findSubBoard(activeSubId)) activeSubId = defaultSubId();
-  $('#boardTree').innerHTML = db.boards.map(board => `
+  const boards = filterBoardId ? db.boards.filter(board => board.id === filterBoardId) : db.boards;
+  $('#boardTree').innerHTML = boards.map(board => `
     <div class="board-section">
       <div class="big-board-head" data-board="${board.id}">
         <strong>${esc(board.name)}</strong>
@@ -1190,6 +1247,7 @@ function importData(file) {
 /* ---------- 事件与初始化 ---------- */
 
 function renderAll() {
+  populateBoardFilters();
   renderHome();
   renderSheet();
   renderBoardTree();
@@ -1227,6 +1285,8 @@ function switchTab(tab) {
 
 function bindEvents() {
   $$('.tab').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
+  $$('[data-filter-board]').forEach(select => select.addEventListener('change', event => handleBoardFilter('board', event.target.value)));
+  $$('[data-filter-sub]').forEach(select => select.addEventListener('change', event => handleBoardFilter('sub', event.target.value)));
   $('#homeSearch').addEventListener('input', renderHome);
   $('#productSearch').addEventListener('input', renderProducts);
 

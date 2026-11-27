@@ -26,6 +26,10 @@
     <main class="content">
       <!-- 主界面 -->
       <section class="page active" id="tab-home">
+        <div class="card filter-bar">
+          <label><span>大板块</span><select data-filter-board></select></label>
+          <label><span>子板块</span><select data-filter-sub></select></label>
+        </div>
         <div class="card toolbar-card">
           <button class="btn ghost" id="newSheet">新建清单</button>
           <button class="btn primary" id="goSheet">查看清单 <span class="count-badge" id="homeCount">0</span></button>
@@ -75,6 +79,10 @@
 
       <!-- 板块管理 -->
       <section class="page" id="tab-board">
+        <div class="card filter-bar">
+          <label><span>大板块</span><select data-filter-board></select></label>
+          <label><span>子板块</span><select data-filter-sub></select></label>
+        </div>
         <div class="card toolbar-card">
           <button class="btn ghost" id="addBoard">＋ 大板块</button>
           <button class="btn primary" id="bulkMove">批量移动</button>
@@ -85,6 +93,10 @@
 
       <!-- 产品库 -->
       <section class="page" id="tab-products">
+        <div class="card filter-bar">
+          <label><span>大板块</span><select data-filter-board></select></label>
+          <label><span>子板块</span><select data-filter-sub></select></label>
+        </div>
         <div class="card search-bar">
           <input id="productSearch" type="search" placeholder="搜索名称 / 型号 / 规格" autocomplete="off">
           <button class="btn primary sm" id="addProduct">＋ 新增</button>
