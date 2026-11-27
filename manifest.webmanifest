@@ -1,0 +1,19 @@
+{
+  "name": "进销存开单",
+  "short_name": "进销存开单",
+  "description": "离线单机版进销存开单工具，管理商品、销售单、进货单与库存。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f3f5f9",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
