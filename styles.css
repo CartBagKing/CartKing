@@ -360,6 +360,18 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .check-line.sub { padding-left: 20px; color: var(--muted); }
 .discount-boards { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 8px 0 10px; }
 
+/* 统计表 */
+.stat-row { display: grid; grid-template-columns: 1.3fr 1fr .6fr .8fr .9fr; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 12px; align-items: center; }
+.stat-row span { word-break: break-all; }
+.stat-head { border-top: 0; color: var(--muted); font-weight: 700; background: #f9fafb; margin: 0 -8px; padding: 9px 8px; border-radius: 6px; }
+
+/* 手写签名 */
+.signature-pad canvas { width: 100%; height: 260px; border: 1px dashed var(--line); border-radius: 10px; background: #fff; touch-action: none; }
+.signature-area { margin-top: 10px; }
+.signature-preview { display: block; max-width: 100%; height: 80px; object-fit: contain; margin: 10px auto 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.total-input { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); gap: 10px; padding-top: 6px; }
+.total-input input { width: 120px; min-height: 36px; padding: 6px 9px; text-align: right; }
+
 /* 盖章与记录详情按钮 */
 .stamp {
   display: inline-block;

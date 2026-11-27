@@ -60,10 +60,15 @@
           <div class="totals">
             <div><span>合计数量</span><strong id="sheetQty">0</strong></div>
             <div><span>原价合计</span><strong id="sheetOriginal">¥0.00</strong></div>
-            <div><span>优惠金额</span><strong class="save-text" id="sheetSaving">¥0.00</strong></div>
-            <div><span>总金额</span><strong class="amount" id="sheetTotal">¥0.00</strong></div>
+            <div><span>商品优惠</span><strong class="save-text" id="sheetSaving">¥0.00</strong></div>
+            <label class="total-input"><span>整单优惠（元）</span><input id="orderDiscount" type="number" min="0" step="0.01" value="0"></label>
+            <div><span>应付金额</span><strong class="amount" id="sheetTotal">¥0.00</strong></div>
           </div>
-          <p class="hint">收货计入正金额，退货扣减金额，换货不计金额；原价合计与优惠金额仅作参考。</p>
+          <div class="signature-area">
+            <button class="btn ghost block" id="openSignature">手写签名</button>
+            <img id="signaturePreview" class="signature-preview" alt="签名预览" style="display:none">
+          </div>
+          <p class="hint">收货计入正金额，退货扣减金额，换货不计金额；整单优惠从应付金额中扣除。</p>
         </div>
 
         <button class="btn primary block" id="saveSheet">保存清单</button>
@@ -112,8 +117,43 @@
         <div id="productList" class="list"></div>
       </section>
 
+      <!-- 统计 -->
+      <section class="page" id="tab-stats">
+        <div class="card">
+          <h2>统计筛选</h2>
+          <div class="filter-row">
+            <label class="field"><span>类型</span>
+              <select id="statType">
+                <option value="all">全部</option>
+                <option value="sale">卖出 / 收货</option>
+                <option value="return">退货</option>
+                <option value="exchange">换货</option>
+              </select>
+            </label>
+            <label class="field"><span>年</span><select id="statYear"></select></label>
+          </div>
+          <div class="filter-row">
+            <label class="field"><span>月</span><select id="statMonth"></select></label>
+            <label class="field"><span>日</span><select id="statDay"></select></label>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-card"><span>卖出金额</span><strong id="statSaleAmount">¥0.00</strong></div>
+          <div class="stat-card"><span>退货金额</span><strong id="statReturnAmount">¥0.00</strong></div>
+          <div class="stat-card"><span>换货数量</span><strong id="statExchangeQty">0</strong></div>
+          <div class="stat-card"><span>记录条数</span><strong id="statRowCount">0</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>统计明细</h2><button class="btn primary sm" id="exportStats">导出 Excel</button></div>
+          <div id="statTable" class="stat-table"></div>
+        </div>
+      </section>
+
       <!-- 历史清单 -->
       <section class="page" id="tab-records">
+        <div class="card search-bar">
+          <input id="recordSearch" type="search" placeholder="搜索产品名称 / 型号 / 规格 / 客户信息" autocomplete="off">
+        </div>
         <p class="hint">保存过的清单都存放在本机，点击可查看、生成图片或文本。</p>
         <div id="recordList" class="list"></div>
       </section>
@@ -158,6 +198,7 @@
       <button class="tab" data-tab="board"><span>▣</span>板块</button>
       <button class="tab" data-tab="products"><span>▦</span>产品库</button>
       <button class="tab" data-tab="records"><span>◷</span>记录</button>
+      <button class="tab" data-tab="stats"><span>◫</span>统计</button>
       <button class="tab" data-tab="me"><span>◉</span>我的</button>
     </nav>
   </div>

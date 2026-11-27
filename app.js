@@ -101,6 +101,8 @@ function recalcOrder(order) {
   order.originalTotal = Math.round(values.reduce((sum, value) => sum + value.originalTotal, 0) * 100) / 100;
   order.savingsTotal = Math.round(values.reduce((sum, value) => sum + value.savings, 0) * 100) / 100;
   order.total = Math.round(values.reduce((sum, value) => sum + value.lineTotal, 0) * 100) / 100;
+  order.discountAmount = Number(order.discountAmount) || 0;
+  order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
   return order;
 }
 
@@ -122,6 +124,7 @@ function normalizeData(parsed) {
   const orders = Array.isArray(data.orders) ? data.orders : [];
   orders.forEach(order => {
     order.paid = !!order.paid;
+    order.signature = order.signature || '';
     (order.items || []).forEach(item => {
       if (!item.type) item.type = '收货';
       item.originalPrice = item.originalPrice != null ? item.originalPrice : Number(item.price) || 0;
@@ -187,6 +190,8 @@ function blankSheet() {
     date: todayStr(),
     customer: { name: '', address: '', recipient: '', phone: '' },
     qty: {},
+    discountAmount: 0,
+    signature: '',
     createdAt: Date.now()
   };
 }
@@ -202,6 +207,8 @@ function loadSheet() {
         date: s.date || todayStr(),
         customer: Object.assign({ name: '', address: '', recipient: '', phone: '' }, s.customer || {}),
         qty: s.qty && typeof s.qty === 'object' ? s.qty : {},
+        discountAmount: Number(s.discountAmount) || 0,
+        signature: s.signature || '',
         createdAt: s.createdAt || Date.now()
       };
     }
@@ -269,7 +276,7 @@ function sheetItems() {
 
 function currentOrder() {
   const items = sheetItems();
-  return {
+  return recalcOrder({
     id: sheet.id,
     no: sheet.no,
     date: sheet.date,
@@ -278,8 +285,10 @@ function currentOrder() {
     total: items.reduce((sum, item) => sum + item.lineTotal, 0),
     originalTotal: items.reduce((sum, item) => sum + item.originalTotal, 0),
     savingsTotal: items.reduce((sum, item) => sum + item.savings, 0),
+    discountAmount: Number(sheet.discountAmount) || 0,
+    signature: sheet.signature || '',
     createdAt: sheet.createdAt
-  };
+  });
 }
 
 /* ---------- 图片存储（IndexedDB，localStorage 兜底） ---------- */
@@ -513,6 +522,15 @@ function renderSheet() {
   $('#custAddress').value = sheet.customer.address;
   $('#custRecipient').value = sheet.customer.recipient;
   $('#custPhone').value = sheet.customer.phone;
+  $('#orderDiscount').value = sheet.discountAmount || 0;
+  const preview = $('#signaturePreview');
+  if (sheet.signature) {
+    preview.src = sheet.signature;
+    preview.style.display = 'block';
+  } else {
+    preview.removeAttribute('src');
+    preview.style.display = 'none';
+  }
 
   const items = sheetItems();
   $('#sheetItems').innerHTML = items.length
@@ -546,10 +564,11 @@ function renderSheet() {
 
 function updateSheetTotals() {
   const items = sheetItems();
+  const order = currentOrder();
   $('#sheetQty').textContent = items.reduce((sum, item) => sum + item.qty, 0);
-  $('#sheetOriginal').textContent = '¥' + money(items.reduce((sum, item) => sum + item.originalTotal, 0));
-  $('#sheetSaving').textContent = '¥' + money(items.reduce((sum, item) => sum + item.savings, 0));
-  $('#sheetTotal').textContent = '¥' + money(items.reduce((sum, item) => sum + item.lineTotal, 0));
+  $('#sheetOriginal').textContent = '¥' + money(order.originalTotal);
+  $('#sheetSaving').textContent = '¥' + money(order.savingsTotal);
+  $('#sheetTotal').textContent = '¥' + money(order.payable);
 }
 
 function saveSheet() {
@@ -592,8 +611,10 @@ function buildSheetText(order) {
   });
   lines.push('------------------------');
   lines.push('原价合计：¥' + money(order.originalTotal || 0));
-  lines.push('优惠金额：¥' + money(order.savingsTotal || 0));
-  lines.push('总金额：¥' + money(order.total));
+  lines.push('商品优惠：¥' + money(order.savingsTotal || 0));
+  lines.push('整单优惠：¥' + money(order.discountAmount || 0));
+  lines.push('应付金额：¥' + money(order.payable != null ? order.payable : order.total));
+  if (order.signature) lines.push('客户签名：已签名（详见清单图片）');
   return lines.join('\n');
 }
 
@@ -617,6 +638,71 @@ function openTextModal(text) {
   });
 }
 
+function openSignatureModal(initialDataUrl, onSave) {
+  const modal = openModal('手写签名', `
+    <div class="signature-pad"><canvas id="sigCanvas"></canvas></div>
+    <p class="hint">请在上方区域手写签名，作为客户 / 收货人签收确认。</p>`,
+    `<button class="btn ghost" id="sigClear">清除</button><button class="btn ghost" data-close>取消</button><button class="btn primary" id="sigSave">保存</button>`);
+
+  const canvas = $('#sigCanvas', modal);
+  const ctx = canvas.getContext('2d');
+  let drawing = false;
+  let last = null;
+
+  requestAnimationFrame(() => {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.scale(dpr, dpr);
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#111827';
+    if (initialDataUrl) {
+      const image = new Image();
+      image.onload = () => ctx.drawImage(image, 0, 0, rect.width, rect.height);
+      image.src = initialDataUrl;
+    }
+  });
+
+  const point = event => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  canvas.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    drawing = true;
+    last = point(event);
+    try { canvas.setPointerCapture(event.pointerId); } catch (err) { /* 合成事件可能无活动指针 */ }
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (!drawing) return;
+    event.preventDefault();
+    const current = point(event);
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(current.x, current.y);
+    ctx.stroke();
+    last = current;
+  });
+  canvas.addEventListener('pointerup', () => { drawing = false; });
+  canvas.addEventListener('pointercancel', () => { drawing = false; });
+
+  $('#sigClear', modal).addEventListener('click', () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  });
+  $('#sigSave', modal).addEventListener('click', () => {
+    const scale = Math.min(1, 600 / canvas.width);
+    const output = document.createElement('canvas');
+    output.width = Math.max(1, Math.round(canvas.width * scale));
+    output.height = Math.max(1, Math.round(canvas.height * scale));
+    output.getContext('2d').drawImage(canvas, 0, 0, output.width, output.height);
+    onSave(output.toDataURL('image/png'));
+    modal.remove();
+  });
+}
+
 function wrapText(ctx, text, maxWidth) {
   const result = [];
   String(text || '').split('\n').forEach(paragraph => {
@@ -634,7 +720,7 @@ function wrapText(ctx, text, maxWidth) {
   return result;
 }
 
-function drawSheetCanvas(order) {
+async function drawSheetCanvas(order) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const width = 1000;
@@ -666,10 +752,12 @@ function drawSheetCanvas(order) {
   });
 
   push('────────────────────────────', 20, false, '#aaa', 10);
-  push(`原价合计：¥${money(order.originalTotal || 0)}    优惠金额：¥${money(order.savingsTotal || 0)}`, 24, false, '#059669', 8);
-  push(`总金额：¥${money(order.total)}`, 34, true, '#dc2626', 10);
+  push(`原价合计：¥${money(order.originalTotal || 0)}    商品优惠：¥${money(order.savingsTotal || 0)}`, 24, false, '#059669', 8);
+  push(`整单优惠：¥${money(order.discountAmount || 0)}`, 24, false, '#059669', 8);
+  push(`应付金额：¥${money(order.payable != null ? order.payable : order.total)}`, 34, true, '#dc2626', 10);
 
   let height = padding * 2;
+  if (order.signature) height += 150;
   blocks.forEach(block => {
     ctx.font = block.font;
     block.lines = wrapText(ctx, block.text, maxWidth);
@@ -691,6 +779,13 @@ function drawSheetCanvas(order) {
     });
     y += block.gap;
   });
+  if (order.signature) {
+    const signatureImage = await loadImageElement(order.signature);
+    ctx.drawImage(signatureImage, padding, y + 10, 300, 120);
+    ctx.font = '20px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillStyle = '#6b7280';
+    ctx.fillText('客户 / 收货人签名', padding + 320, y + 80);
+  }
   return canvas;
 }
 
@@ -699,7 +794,7 @@ function canvasToBlob(canvas) {
 }
 
 async function downloadSheetImage(order) {
-  const canvas = drawSheetCanvas(order);
+  const canvas = await drawSheetCanvas(order);
   const blob = await canvasToBlob(canvas);
   if (!blob) return toast('图片生成失败');
   const url = URL.createObjectURL(blob);
@@ -713,7 +808,7 @@ async function downloadSheetImage(order) {
 
 async function shareSheetImage(order) {
   if (!navigator.canShare) return toast('当前设备不支持分享图片');
-  const blob = await canvasToBlob(drawSheetCanvas(order));
+  const blob = await canvasToBlob(await drawSheetCanvas(order));
   const file = new File([blob], `${order.no}.png`, { type: 'image/png' });
   if (!navigator.canShare({ files: [file] })) return toast('当前设备不支持分享图片');
   try {
@@ -990,6 +1085,10 @@ let checkedProducts = new Set();
 let dragState = null;
 let filterBoardId = '';
 let filterSubId = '';
+let statType = 'all';
+let statYear = '';
+let statMonth = '';
+let statDay = '';
 
 function moveProduct(productId, subId) {
   const product = db.products.find(item => item.id === productId);
@@ -1192,7 +1291,18 @@ function initDrag() {
 /* ---------- 历史清单 ---------- */
 
 function renderRecords() {
-  const orders = db.orders.slice().sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  const keyword = ($('#recordSearch').value || '').trim().toLowerCase();
+  const orders = db.orders
+    .filter(order => {
+      if (!keyword) return true;
+      const customer = order.customer || {};
+      const haystack = [order.no, order.date, customer.name, customer.address, customer.recipient, customer.phone]
+        .concat((order.items || []).flatMap(item => [item.name, item.model, item.spec, item.remark]))
+        .map(value => String(value || '').toLowerCase())
+        .join(' ');
+      return haystack.includes(keyword);
+    })
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('#recordList').innerHTML = orders.length
     ? orders.map(order => `
       <div class="list-item" data-order="${order.id}">
@@ -1201,7 +1311,7 @@ function renderRecords() {
             <div class="item-title">${esc(order.no)} ${order.paid ? '<span class="stamp paid">已付款</span>' : ''}</div>
             <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品</div>
           </div>
-          <div class="item-right"><div class="price">¥${money(order.total)}</div></div>
+          <div class="item-right"><div class="price">¥${money(order.payable != null ? order.payable : order.total)}</div></div>
         </div>
       </div>`).join('')
     : '<div class="empty">还没有保存的清单</div>';
@@ -1214,6 +1324,8 @@ function loadOrderIntoSheet(order) {
     date: order.date || todayStr(),
     customer: Object.assign({ name: '', address: '', recipient: '', phone: '' }, order.customer || {}),
     qty: {},
+    discountAmount: Number(order.discountAmount) || 0,
+    signature: order.signature || '',
     createdAt: order.createdAt || Date.now()
   };
   let skipped = 0;
@@ -1263,11 +1375,14 @@ function openRecord(orderId) {
       </div>`;
     }).join('')}
     <div class="detail-row"><span>原价合计</span><span>¥${money(order.originalTotal || 0)}</span></div>
-    <div class="detail-row"><span>优惠金额</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
-    <div class="detail-row"><span>总金额</span><span class="price">¥${money(order.total)}</span></div>`,
+    <div class="detail-row"><span>商品优惠</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
+    <div class="detail-row"><span>整单优惠</span><span class="save-text">¥${money(order.discountAmount || 0)}</span></div>
+    <div class="detail-row"><span>应付金额</span><span class="price">¥${money(order.payable != null ? order.payable : order.total)}</span></div>
+    ${order.signature ? `<div class="detail-line"><div class="item-sub">客户 / 收货人签名</div><img class="signature-preview" src="${esc(order.signature)}" alt="签名"></div>` : ''}`,
     `<button class="btn ghost" data-close>关闭</button>
      <button class="btn ghost" id="recordEdit">跳转到清单</button>
      <button class="btn ghost" id="recordPaid">${order.paid ? '取消已付款' : '标记已付款'}</button>
+     <button class="btn ghost" id="recordSignature">${order.signature ? '重新签名' : '手写签名'}</button>
      <button class="btn ghost" id="recordText">文本</button>
      <button class="btn primary" id="recordImage">图片</button>
      <button class="btn danger" id="recordDelete">删除</button>`);
@@ -1279,6 +1394,15 @@ function openRecord(orderId) {
     event.target.textContent = order.paid ? '取消已付款' : '标记已付款';
     renderAll();
     toast(order.paid ? '已标记为已付款' : '已取消已付款');
+  });
+  $('#recordSignature', modal).addEventListener('click', () => {
+    openSignatureModal(order.signature, dataUrl => {
+      order.signature = dataUrl;
+      saveData();
+      modal.remove();
+      openRecord(order.id);
+      toast('签名已保存');
+    });
   });
   $('#recordEdit', modal).addEventListener('click', () => {
     modal.remove();
@@ -1294,6 +1418,118 @@ function openRecord(orderId) {
     renderAll();
     toast('清单已删除');
   });
+}
+
+/* ---------- 统计 ---------- */
+
+function populateStatFilters() {
+  const dates = db.orders.map(order => String(order.date || '')).filter(Boolean);
+  const years = Array.from(new Set(dates.map(date => date.slice(0, 4)))).sort();
+  const months = Array.from(new Set(dates.map(date => date.slice(5, 7)))).sort();
+  const days = Array.from(new Set(dates.map(date => date.slice(8, 10)))).sort();
+  if (statYear && !years.includes(statYear)) statYear = '';
+  if (statMonth && !months.includes(statMonth)) statMonth = '';
+  if (statDay && !days.includes(statDay)) statDay = '';
+  const fill = (id, options, current, label) => {
+    const select = $(id);
+    select.innerHTML = `<option value="">${label}</option>` + options.map(value => `<option value="${value}">${value}</option>`).join('');
+    select.value = current;
+  };
+  fill('#statYear', years, statYear, '全部年份');
+  fill('#statMonth', months, statMonth, '全部月份');
+  fill('#statDay', days, statDay, '全部日期');
+  $('#statType').value = statType;
+}
+
+function getStatRows() {
+  const rows = [];
+  db.orders.forEach(order => {
+    const date = String(order.date || '');
+    if (statYear && date.slice(0, 4) !== statYear) return;
+    if (statMonth && date.slice(5, 7) !== statMonth) return;
+    if (statDay && date.slice(8, 10) !== statDay) return;
+    const total = Number(order.total) || 0;
+    const payable = order.payable != null ? Number(order.payable) : total;
+    const ratio = total !== 0 ? payable / total : 1;
+    (order.items || []).forEach(item => {
+      const value = itemValues(item);
+      if (statType !== 'all' && value.type !== (statType === 'sale' ? '收货' : statType === 'return' ? '退货' : '换货')) return;
+      let amount = value.lineTotal * ratio;
+      if ((value.type === '退货' || value.type === '换货') && !order.paid) amount = 0;
+      rows.push({
+        name: item.name || '',
+        model: item.model || '',
+        qty: value.qty,
+        price: value.price,
+        amount: Math.round(amount * 100) / 100,
+        type: value.type,
+        date
+      });
+    });
+  });
+  return rows;
+}
+
+function aggregateStatRows(rows) {
+  const map = new Map();
+  rows.forEach(row => {
+    const key = `${row.name}|${row.model}|${row.price}|${row.type}`;
+    if (!map.has(key)) {
+      map.set(key, { name: row.name, model: row.model, qty: 0, price: row.price, amount: 0, type: row.type });
+    }
+    const target = map.get(key);
+    target.qty += row.qty;
+    target.amount = Math.round((target.amount + row.amount) * 100) / 100;
+  });
+  return Array.from(map.values());
+}
+
+function renderStatsPage() {
+  populateStatFilters();
+  const rows = getStatRows();
+  const aggregated = aggregateStatRows(rows);
+  const sale = rows.filter(row => row.type === '收货').reduce((sum, row) => sum + row.amount, 0);
+  const returned = rows.filter(row => row.type === '退货').reduce((sum, row) => sum + row.amount, 0);
+  const exchangeQty = rows.filter(row => row.type === '换货').reduce((sum, row) => sum + row.qty, 0);
+  $('#statSaleAmount').textContent = '¥' + money(sale);
+  $('#statReturnAmount').textContent = '¥' + money(Math.abs(returned));
+  $('#statExchangeQty').textContent = exchangeQty;
+  $('#statRowCount').textContent = aggregated.length;
+
+  $('#statTable').innerHTML = aggregated.length
+    ? `<div class="stat-row stat-head"><span>名称</span><span>型号</span><span>数量</span><span>单价</span><span>总金额</span></div>` +
+      aggregated.map(row => `
+        <div class="stat-row">
+          <span>${esc(row.name)}</span>
+          <span>${esc(row.model || '—')}</span>
+          <span>${row.qty}</span>
+          <span>¥${money(row.price)}</span>
+          <span class="price">¥${money(row.amount)}</span>
+        </div>`).join('')
+    : '<div class="empty">当前筛选条件下没有统计记录</div>';
+}
+
+function exportStatsExcel() {
+  const rows = aggregateStatRows(getStatRows()).map(row => ({
+    '名称': row.name,
+    '型号': row.model,
+    '数量': row.qty,
+    '单价': Number(row.price),
+    '总金额': Number(row.amount)
+  }));
+  if (!rows.length) return toast('没有可导出的统计记录');
+  if (!window.XLSX) return toast('Excel 组件未加载');
+  const sheet = XLSX.utils.json_to_sheet(rows, { header: ['名称', '型号', '数量', '单价', '总金额'] });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, '统计');
+  const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `统计_${todayStr()}.xlsx`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('统计表已导出');
 }
 
 /* ---------- 我的：统计与备份 ---------- */
@@ -1312,11 +1548,11 @@ function renderStats() {
   $('#statProducts').textContent = db.products.length;
   $('#statRecords').textContent = db.orders.length;
   $('#statToday').textContent = db.orders.filter(order => (order.date || '') === todayStr()).length;
-  $('#statAmount').textContent = '¥' + money(db.orders.reduce((sum, order) => sum + (Number(order.total) || 0), 0));
+  $('#statAmount').textContent = '¥' + money(db.orders.reduce((sum, order) => sum + (Number(order.payable != null ? order.payable : order.total) || 0), 0));
 }
 
 function exportData() {
-  const payload = Object.assign({}, db, { images: Object.fromEntries(imageCache) });
+  const payload = Object.assign({}, db, { images: Object.fromEntries(imageCache), sheet });
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -1334,6 +1570,7 @@ function importData(file) {
       if (!parsed || !Array.isArray(parsed.products) || !Array.isArray(parsed.orders)) throw new Error('bad format');
       if (!confirm('导入将覆盖当前全部数据，确定继续？')) return;
       db = normalizeData(parsed);
+      if (parsed.sheet) sheet = Object.assign(blankSheet(), parsed.sheet);
       const images = parsed.images || {};
       await Promise.all(Object.keys(images).map(key => storeImage(key, images[key])));
       saveData();
@@ -1356,6 +1593,7 @@ function renderAll() {
   renderBoardTree();
   renderProducts();
   renderRecords();
+  renderStatsPage();
   renderStats();
   renderDiscountSettings();
 }
@@ -1370,7 +1608,8 @@ function switchTab(tab) {
     board: ['板块', '自定义大板块与子板块，拖拽移动产品'],
     products: ['产品库', '新增、编辑、批量导入与图片'],
     records: ['记录', '已保存的清单'],
-    me: ['我的', '统计、折扣设置与数据管理']
+    stats: ['统计', '卖出 / 退货 / 换货筛选与导出'],
+    me: ['我的', '计数、折扣设置与数据管理']
   };
   $('#pageTitle').textContent = titles[tab][0];
   $('#pageSubtitle').textContent = titles[tab][1];
@@ -1380,6 +1619,7 @@ function switchTab(tab) {
     board: renderBoardTree,
     products: renderProducts,
     records: renderRecords,
+    stats: renderStatsPage,
     me: () => { renderStats(); renderDiscountSettings(); }
   };
   if (refresh[tab]) refresh[tab]();
@@ -1466,6 +1706,20 @@ function bindEvents() {
     }
   });
 
+  $('#orderDiscount').addEventListener('input', event => {
+    sheet.discountAmount = Number(event.target.value) || 0;
+    saveSheetState();
+    updateSheetTotals();
+  });
+  $('#openSignature').addEventListener('click', () => {
+    openSignatureModal(sheet.signature, dataUrl => {
+      sheet.signature = dataUrl;
+      saveSheetState();
+      renderSheet();
+      toast('签名已保存到本机');
+    });
+  });
+
   $('#saveSheet').addEventListener('click', saveSheet);
   $('#makeImage').addEventListener('click', () => downloadSheetImage(currentOrder()));
   $('#makeText').addEventListener('click', () => openTextModal(buildSheetText(currentOrder())));
@@ -1530,6 +1784,13 @@ function bindEvents() {
     toast('折扣设置已保存');
   });
 
+  $('#recordSearch').addEventListener('input', renderRecords);
+
+  $('#statType').addEventListener('change', event => { statType = event.target.value; renderStatsPage(); });
+  $('#statYear').addEventListener('change', event => { statYear = event.target.value; renderStatsPage(); });
+  $('#statMonth').addEventListener('change', event => { statMonth = event.target.value; renderStatsPage(); });
+  $('#statDay').addEventListener('change', event => { statDay = event.target.value; renderStatsPage(); });
+  $('#exportStats').addEventListener('click', exportStatsExcel);
   $('#recordList').addEventListener('click', event => {
     const item = event.target.closest('[data-order]');
     if (item) openRecord(item.dataset.order);
