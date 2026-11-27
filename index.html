@@ -55,6 +55,8 @@
           <div id="sheetItems"></div>
           <div class="totals">
             <div><span>合计数量</span><strong id="sheetQty">0</strong></div>
+            <div><span>原价合计</span><strong id="sheetOriginal">¥0.00</strong></div>
+            <div><span>优惠金额</span><strong class="save-text" id="sheetSaving">¥0.00</strong></div>
             <div><span>总金额</span><strong class="amount" id="sheetTotal">¥0.00</strong></div>
           </div>
           <p class="hint">收货 / 退货 / 换货为标记，总金额按数量 × 单价累加。</p>
@@ -69,6 +71,16 @@
           <button class="btn ghost share-btn" id="shareImage">分享图片</button>
           <button class="btn ghost share-btn" id="shareText">分享文本</button>
         </div>
+      </section>
+
+      <!-- 板块管理 -->
+      <section class="page" id="tab-board">
+        <div class="card toolbar-card">
+          <button class="btn ghost" id="addBoard">＋ 大板块</button>
+          <button class="btn primary" id="bulkMove">批量移动</button>
+        </div>
+        <p class="hint">拖动产品左侧的把手，或勾选多个产品后点“批量移动”，可把产品放到目标子板块。</p>
+        <div id="boardTree"></div>
       </section>
 
       <!-- 产品库 -->
@@ -103,6 +115,15 @@
           <div class="stat-card"><span>累计金额</span><strong id="statAmount">¥0.00</strong></div>
         </div>
         <div class="card">
+          <h2>折扣设置</h2>
+          <label class="check-line"><input id="discountEnabled" type="checkbox"> 启用板块折扣</label>
+          <label class="field"><span>折扣率（按原价的百分比，如 85 表示 8.5 折）</span><input id="discountPercent" type="number" min="1" max="100" step="0.5" value="85"></label>
+          <p class="hint">勾选下方板块，属于这些板块的产品在清单中按折扣价计算；未勾选的板块按原价计算。</p>
+          <div id="discountBoards" class="discount-boards"></div>
+          <button class="btn primary block" id="saveDiscount">保存折扣设置</button>
+        </div>
+
+        <div class="card">
           <h2>数据管理</h2>
           <p class="hint">产品、清单和图片只保存在当前设备浏览器中，不会上传。请定期导出备份。</p>
           <div class="btn-row">
@@ -122,6 +143,7 @@
     <nav class="tabbar">
       <button class="tab active" data-tab="home"><span>▤</span>产品</button>
       <button class="tab" data-tab="sheet"><span>☰</span>清单</button>
+      <button class="tab" data-tab="board"><span>▣</span>板块</button>
       <button class="tab" data-tab="products"><span>▦</span>产品库</button>
       <button class="tab" data-tab="records"><span>◷</span>记录</button>
       <button class="tab" data-tab="me"><span>◉</span>我的</button>
@@ -131,6 +153,7 @@
   <input id="imageInput" type="file" accept="image/*" hidden>
   <div id="modalRoot"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="./app.js" defer></script>
+  <script defer src="./xlsx.full.min.js"></script>
+  <script defer src="./app.js"></script>
 </body>
 </html>

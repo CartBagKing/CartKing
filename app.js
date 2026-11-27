@@ -67,20 +67,64 @@ function openModal(title, body, footer = '') {
 
 /* ---------- 本地数据 ---------- */
 
+function defaultBoards() {
+  const sub = { id: uid(), name: '未分类' };
+  return [{ id: uid(), name: '默认板块', children: [sub] }];
+}
+
+function normalizeData(parsed) {
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  const products = Array.isArray(data.products) ? data.products : [];
+  let boards = Array.isArray(data.boards) && data.boards.length ? data.boards : defaultBoards();
+  boards.forEach(board => {
+    if (!Array.isArray(board.children)) board.children = [];
+    if (!board.children.length) board.children.push({ id: uid(), name: '默认子板块' });
+  });
+  const fallback = boards[0].children[0].id;
+  products.forEach(product => {
+    if (!product.boardId || !findSubBoard(product.boardId, boards)) product.boardId = fallback;
+  });
+  const settings = Object.assign({ discount: { enabled: false, percent: 85, boardIds: [] } }, data.settings || {});
+  settings.discount = Object.assign({ enabled: false, percent: 85, boardIds: [] }, settings.discount || {});
+  if (!Array.isArray(settings.discount.boardIds)) settings.discount.boardIds = [];
+  return { products, orders: Array.isArray(data.orders) ? data.orders : [], boards, settings };
+}
+
 function loadData() {
   try {
     const raw = localStorage.getItem(STORE_KEY) || localStorage.getItem(OLD_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        products: Array.isArray(parsed.products) ? parsed.products : [],
-        orders: Array.isArray(parsed.orders) ? parsed.orders : []
-      };
-    }
+    if (raw) return normalizeData(JSON.parse(raw));
   } catch (err) {
     console.warn('读取本地数据失败', err);
   }
-  return { products: [], orders: [] };
+  return normalizeData({});
+}
+
+function findSubBoard(id, boards = db.boards) {
+  for (const board of boards) {
+    const sub = (board.children || []).find(item => item.id === id);
+    if (sub) return sub;
+  }
+  return null;
+}
+
+function findBoardBySub(id, boards = db.boards) {
+  return boards.find(board => (board.children || []).some(item => item.id === id)) || null;
+}
+
+function defaultSubId() {
+  return db.boards[0] && db.boards[0].children[0] ? db.boards[0].children[0].id : '';
+}
+
+function discountRate(product) {
+  const rule = db.settings && db.settings.discount;
+  if (!rule || !rule.enabled) return 1;
+  const sub = findSubBoard(product.boardId);
+  const board = findBoardBySub(product.boardId);
+  const matched = rule.boardIds.includes(product.boardId) || (board && rule.boardIds.includes(board.id));
+  if (!matched) return 1;
+  const percent = Number(rule.percent);
+  return isFinite(percent) && percent > 0 && percent <= 100 ? percent / 100 : 1;
 }
 
 function saveData() {
@@ -154,18 +198,24 @@ function sheetItems() {
     .map(product => {
       const info = sheet.qty[product.id];
       const qty = Number(info.qty);
-      const price = Number(product.price) || 0;
+      const originalPrice = Number(product.price) || 0;
+      const rate = discountRate(product);
+      const price = Math.round(originalPrice * rate * 100) / 100;
       return {
         productId: product.id,
         name: product.name,
         model: product.model || '',
         spec: product.spec || '',
         unit: product.unit || '件',
+        originalPrice,
+        discountRate: rate,
         price,
         qty,
         type: info.type || '收货',
         remark: info.remark || '',
-        lineTotal: price * qty
+        lineTotal: price * qty,
+        originalTotal: originalPrice * qty,
+        savings: (originalPrice - price) * qty
       };
     });
 }
@@ -179,6 +229,8 @@ function currentOrder() {
     customer: Object.assign({}, sheet.customer),
     items,
     total: items.reduce((sum, item) => sum + item.lineTotal, 0),
+    originalTotal: items.reduce((sum, item) => sum + item.originalTotal, 0),
+    savingsTotal: items.reduce((sum, item) => sum + item.savings, 0),
     createdAt: sheet.createdAt
   };
 }
@@ -287,39 +339,68 @@ async function compressImage(file) {
 
 /* ---------- 主界面：产品数量 ---------- */
 
+function productRowHtml(product) {
+  const info = sheet.qty[product.id] || {};
+  const qty = Number(info.qty) || 0;
+  const image = imageCache.get(product.id);
+  const rate = discountRate(product);
+  const finalPrice = Math.round((Number(product.price) || 0) * rate * 100) / 100;
+  const priceHtml = rate < 1
+    ? `单价 <s>¥${money(product.price)}</s> <span class="discount-price">¥${money(finalPrice)}</span>`
+    : `单价 ¥${money(product.price)}`;
+  return `
+    <div class="product-row ${qty > 0 ? 'selected' : ''}" data-pid="${product.id}">
+      <div class="pr-info">
+        <div class="p-name">${esc(product.name)}</div>
+        <div class="p-meta">型号：${esc(product.model || '—')}</div>
+        <div class="p-spec">规格：${esc(product.spec || '—')}
+          <button class="img-btn" data-img="${product.id}" aria-label="查看产品图片">${image ? `<img src="${esc(image)}" alt="">` : '图片'}</button>
+        </div>
+        <div class="p-price">${priceHtml}</div>
+      </div>
+      <div class="pr-qty">
+        <div class="stepper">
+          <button data-step="-1" aria-label="减少">−</button>
+          <input type="number" min="0" step="1" value="${qty}" data-qty aria-label="数量">
+          <button data-step="1" aria-label="增加">＋</button>
+        </div>
+        <div class="line-total">¥${money(qty * finalPrice)}</div>
+        <button class="link-btn" data-clear-p="${product.id}">移除</button>
+      </div>
+    </div>`;
+}
+
 function renderHome() {
   const keyword = ($('#homeSearch').value || '').trim().toLowerCase();
   const products = db.products
     .filter(product => [product.name, product.model, product.spec].some(value => String(value || '').toLowerCase().includes(keyword)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  let html = '';
+  const renderBlock = (title, list) => {
+    if (!list.length) return '';
+    return `<div class="board-group"><h3 class="board-title">${esc(title)}</h3>${list.map(productRowHtml).join('')}</div>`;
+  };
 
-  $('#homeProducts').innerHTML = products.length
-    ? products.map(product => {
-      const info = sheet.qty[product.id] || {};
-      const qty = Number(info.qty) || 0;
-      const image = imageCache.get(product.id);
-      return `
-        <div class="product-row ${qty > 0 ? 'selected' : ''}" data-pid="${product.id}">
-          <div class="pr-info">
-            <div class="p-name">${esc(product.name)}</div>
-            <div class="p-meta">型号：${esc(product.model || '—')}</div>
-            <div class="p-spec">规格：${esc(product.spec || '—')}
-              <button class="img-btn" data-img="${product.id}" aria-label="查看产品图片">${image ? `<img src="${esc(image)}" alt="">` : '图片'}</button>
-            </div>
-            <div class="p-price">单价 ¥${money(product.price)}</div>
-          </div>
-          <div class="pr-qty">
-            <div class="stepper">
-              <button data-step="-1" aria-label="减少">−</button>
-              <input type="number" min="0" step="1" value="${qty}" data-qty aria-label="数量">
-              <button data-step="1" aria-label="增加">＋</button>
-            </div>
-            <div class="line-total">¥${money(qty * (Number(product.price) || 0))}</div>
-            <button class="link-btn" data-clear-p="${product.id}">移除</button>
-          </div>
-        </div>`;
-    }).join('')
-    : '<div class="empty">暂无产品，请到“产品库”新增或批量导入</div>';
+  db.boards.forEach(board => {
+    const boardProducts = products.filter(product => {
+      const owner = findBoardBySub(product.boardId);
+      return owner && owner.id === board.id;
+    });
+    if (!boardProducts.length) return;
+    html += `<div class="board-section"><div class="big-board-title">${esc(board.name)}</div>`;
+    (board.children || []).forEach(sub => {
+      const list = boardProducts.filter(product => product.boardId === sub.id);
+      html += renderBlock(sub.name, list);
+    });
+    const others = boardProducts.filter(product => !(board.children || []).some(sub => sub.id === product.boardId));
+    html += renderBlock('其他', others);
+    html += '</div>';
+  });
+
+  const unassigned = products.filter(product => !findBoardBySub(product.boardId));
+  html += renderBlock('未分类产品', unassigned);
+
+  $('#homeProducts').innerHTML = html || '<div class="empty">暂无产品，请到“产品库”新增或批量导入</div>';
   updateHomeBadge();
 }
 
@@ -345,9 +426,11 @@ function renderSheet() {
         <div class="si-head"><span class="si-name">${esc(item.name)}</span><span class="badge">${esc(item.type)}</span></div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
-          <span>${item.qty}${esc(item.unit)} × ¥${money(item.price)}</span>
+          <span>${item.qty}${esc(item.unit)} × 原价 ¥${money(item.originalPrice)}</span>
+          <span class="discount-price">折后 ¥${money(item.price)}</span>
           <strong class="line-total">¥${money(item.lineTotal)}</strong>
         </div>
+        <div class="si-saving">${item.savings > 0 ? `优惠 ¥${money(item.savings)}` : '无折扣'}</div>
         <div class="si-edit">
           <label><span>类型</span>
             <select data-type="${item.productId}">
@@ -366,6 +449,8 @@ function renderSheet() {
 function updateSheetTotals() {
   const items = sheetItems();
   $('#sheetQty').textContent = items.reduce((sum, item) => sum + item.qty, 0);
+  $('#sheetOriginal').textContent = '¥' + money(items.reduce((sum, item) => sum + item.originalTotal, 0));
+  $('#sheetSaving').textContent = '¥' + money(items.reduce((sum, item) => sum + item.savings, 0));
   $('#sheetTotal').textContent = '¥' + money(items.reduce((sum, item) => sum + item.lineTotal, 0));
 }
 
@@ -404,10 +489,12 @@ function buildSheetText(order) {
   order.items.forEach((item, index) => {
     lines.push(`${index + 1}. ${item.name}`);
     lines.push(`   型号：${item.model || '—'}  规格：${item.spec || '—'}`);
-    lines.push(`   数量：${item.qty}${item.unit || ''}  单价：¥${money(item.price)}  金额：¥${money(item.price * item.qty)}  类型：${item.type || '收货'}`);
+    lines.push(`   数量：${item.qty}${item.unit || ''}  原价：¥${money(item.originalPrice)}  折后：¥${money(item.price)}  金额：¥${money(item.lineTotal)}  优惠：¥${money(item.savings)}  类型：${item.type || '收货'}`);
     if (item.remark) lines.push('   备注：' + item.remark);
   });
   lines.push('------------------------');
+  lines.push('原价合计：¥' + money(order.originalTotal || 0));
+  lines.push('优惠金额：¥' + money(order.savingsTotal || 0));
   lines.push('总金额：¥' + money(order.total));
   return lines.join('\n');
 }
@@ -474,12 +561,14 @@ function drawSheetCanvas(order) {
   order.items.forEach((item, index) => {
     push(`${index + 1}. ${item.name}`, 26, true);
     push(`型号：${item.model || '—'}    规格：${item.spec || '—'}`, 22, false, '#555');
-    push(`数量：${item.qty}${item.unit || ''}    单价：¥${money(item.price)}    金额：¥${money(item.price * item.qty)}    类型：${item.type || '收货'}`, 24);
+    push(`数量：${item.qty}${item.unit || ''}    原价：¥${money(item.originalPrice)}    折后：¥${money(item.price)}    优惠：¥${money(item.savings)}`, 24);
+    push(`金额：¥${money(item.lineTotal)}    类型：${item.type || '收货'}`, 24);
     if (item.remark) push(`备注：${item.remark}`, 22, false, '#555');
     push('·', 16, false, '#ccc', 2);
   });
 
   push('────────────────────────────', 20, false, '#aaa', 10);
+  push(`原价合计：¥${money(order.originalTotal || 0)}    优惠金额：¥${money(order.savingsTotal || 0)}`, 24, false, '#059669', 8);
   push(`总金额：¥${money(order.total)}`, 34, true, '#dc2626', 10);
 
   let height = padding * 2;
@@ -577,6 +666,13 @@ function renderProducts() {
     : '<div class="empty">暂无产品，点击“新增”或“批量导入产品”</div>';
 }
 
+function boardOptions(selectedId) {
+  return db.boards.map(board => `
+    <optgroup label="${esc(board.name)}">
+      ${(board.children || []).map(sub => `<option value="${sub.id}" ${sub.id === selectedId ? 'selected' : ''}>${esc(sub.name)}</option>`).join('')}
+    </optgroup>`).join('');
+}
+
 function openProductForm(id) {
   const product = id ? db.products.find(item => item.id === id) : null;
   const modal = openModal(product ? '编辑产品' : '新增产品', `
@@ -584,6 +680,7 @@ function openProductForm(id) {
     <label class="field"><span>型号</span><input id="fModel" type="text" value="${esc(product ? product.model : '')}" placeholder="例如：6205-2RS"></label>
     <label class="field"><span>规格</span><input id="fSpec" type="text" value="${esc(product ? product.spec : '')}" placeholder="例如：25×52×15"></label>
     <label class="field"><span>单价（元）*</span><input id="fPrice" type="number" min="0" step="0.01" value="${product ? product.price : 0}"></label>
+    <label class="field"><span>所属板块</span><select id="fBoard">${boardOptions(product ? product.boardId : defaultSubId())}</select></label>
     <div class="field-row">
       <label class="field"><span>库存（可选）</span><input id="fStock" type="number" min="0" step="1" value="${product ? product.stock || 0 : 0}"></label>
       <label class="field"><span>单位</span><input id="fUnit" type="text" value="${esc(product ? product.unit || '件' : '件')}"></label>
@@ -603,7 +700,8 @@ function openProductForm(id) {
       spec: $('#fSpec', modal).value.trim(),
       price,
       stock,
-      unit: $('#fUnit', modal).value.trim() || '件'
+      unit: $('#fUnit', modal).value.trim() || '件',
+      boardId: $('#fBoard', modal).value || defaultSubId()
     };
     if (product) Object.assign(product, fields);
     else db.products.push(Object.assign({ id: uid(), createdAt: Date.now() }, fields));
@@ -614,44 +712,125 @@ function openProductForm(id) {
   });
 }
 
-function parseBulkText(text) {
-  const lines = String(text || '').replace(/\r/g, '').split('\n').map(line => line.trim()).filter(Boolean);
-  if (!lines.length) return [];
-  const start = /名称|型号|规格|单价|产品/.test(lines[0]) ? 1 : 0;
-  return lines.slice(start).map(line => {
-    const cells = line.includes('\t') ? line.split('\t') : line.split(',');
-    const name = (cells[0] || '').trim();
-    const price = Number(String(cells[3] || '0').replace(/[¥￥,\s]/g, ''));
+function splitCsvLine(line) {
+  const cells = [];
+  let current = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') { current += '"'; i++; }
+      else quoted = !quoted;
+    } else if ((char === ',' || char === '\t') && !quoted) {
+      cells.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  cells.push(current);
+  return cells;
+}
+
+const BULK_HEADERS = {
+  name: ['名称', '品名', '产品名称', '商品名称', '产品'],
+  model: ['型号', '规格型号'],
+  spec: ['规格', '尺寸'],
+  price: ['单价', '价格', '售价'],
+  stock: ['库存', '数量'],
+  unit: ['单位']
+};
+
+function parseRows(rows) {
+  const clean = rows.filter(row => row.some(cell => String(cell == null ? '' : cell).trim()));
+  if (!clean.length) return [];
+  let map = null;
+  let start = 0;
+  for (let i = 0; i < Math.min(5, clean.length); i++) {
+    const cells = clean[i].map(cell => String(cell == null ? '' : cell).trim());
+    const found = {};
+    Object.keys(BULK_HEADERS).forEach(key => {
+      const index = cells.findIndex(cell => BULK_HEADERS[key].some(word => cell.includes(word)));
+      if (index >= 0) found[key] = index;
+    });
+    if (found.name !== undefined && found.price !== undefined) {
+      map = found;
+      start = i + 1;
+      break;
+    }
+  }
+  if (!map) map = { name: 0, model: 1, spec: 2, price: 3, stock: 4, unit: 5 };
+  return clean.slice(start).map(row => {
+    const get = key => map[key] !== undefined ? String(row[map[key]] == null ? '' : row[map[key]]).trim() : '';
+    const name = get('name');
+    const price = Number(get('price').replace(/[¥￥,\s]/g, ''));
     if (!name || !isFinite(price) || price < 0) return null;
+    const stock = Number(get('stock').replace(/[,\s]/g, ''));
     return {
       id: uid(),
       name,
-      model: (cells[1] || '').trim(),
-      spec: (cells[2] || '').trim(),
+      model: get('model'),
+      spec: get('spec'),
       price,
-      stock: Number(cells[4]) || 0,
-      unit: (cells[5] || '件').trim() || '件',
+      stock: isFinite(stock) && stock >= 0 ? stock : 0,
+      unit: get('unit') || '件',
+      boardId: defaultSubId(),
       createdAt: Date.now()
     };
   }).filter(Boolean);
 }
 
+function parseBulkText(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').filter(line => line.trim());
+  return parseRows(lines.map(line => line.includes('\t') ? line.split('\t') : splitCsvLine(line)));
+}
+
 function openBulkImport() {
   const modal = openModal('批量导入产品', `
-    <p class="hint">每行一个产品，列顺序：名称、型号、规格、单价、库存、单位。支持从 Excel 复制粘贴（制表符）或 CSV 文件。首行表头会自动跳过。</p>
-    <textarea id="bulkText" rows="8" placeholder="轴承,6205-2RS,25x52x15,12.5,100,件"></textarea>
-    <button class="btn ghost block" id="bulkFileBtn" style="margin-top:10px">选择 CSV / TXT 文件</button>
-    <input id="bulkFile" type="file" accept=".csv,.txt" hidden>`,
+    <p class="hint">支持 .xlsx / .xls / .csv / .txt，也可直接粘贴 Excel 内容。若首行有“名称、单价”等表头，会自动按表头识别列。</p>
+    <select id="bulkSheet" style="display:none;margin-bottom:10px"></select>
+    <textarea id="bulkText" rows="8" placeholder="名称,型号,规格,单价,库存,单位"></textarea>
+    <button class="btn ghost block" id="bulkFileBtn" style="margin-top:10px">选择 Excel / CSV 文件</button>
+    <input id="bulkFile" type="file" accept=".xlsx,.xls,.csv,.txt" hidden>`,
     `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="doImport">导入</button>`);
+
+  let workbook = null;
+  const showSheet = name => {
+    if (!workbook || !workbook.Sheets[name]) return;
+    const csv = XLSX.utils.sheet_to_csv(workbook.Sheets[name], { FS: '\t', blankrows: false });
+    $('#bulkText', modal).value = csv.replace(/\r/g, '');
+  };
 
   $('#bulkFileBtn', modal).addEventListener('click', () => $('#bulkFile', modal).click());
   $('#bulkFile', modal).addEventListener('change', event => {
     const file = event.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => { $('#bulkText', modal).value = reader.result; };
-    reader.readAsText(file, 'UTF-8');
+    const extension = (file.name.split('.').pop() || '').toLowerCase();
+    if (extension === 'xlsx' || extension === 'xls') {
+      if (!window.XLSX) return toast('Excel 解析组件未加载');
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          workbook = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+          const select = $('#bulkSheet', modal);
+          select.innerHTML = workbook.SheetNames.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+          select.style.display = workbook.SheetNames.length > 1 ? 'block' : 'none';
+          showSheet(workbook.SheetNames[0]);
+          toast('已读取 Excel，可检查下方内容');
+        } catch (err) {
+          toast('Excel 读取失败');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      workbook = null;
+      $('#bulkSheet', modal).style.display = 'none';
+      const reader = new FileReader();
+      reader.onload = () => { $('#bulkText', modal).value = reader.result; };
+      reader.readAsText(file, 'UTF-8');
+    }
   });
+  $('#bulkSheet', modal).addEventListener('change', event => showSheet(event.target.value));
   $('#doImport', modal).addEventListener('click', () => {
     const products = parseBulkText($('#bulkText', modal).value);
     if (!products.length) return toast('没有识别到有效产品');
@@ -701,6 +880,208 @@ function openImageViewer(productId) {
   });
 }
 
+/* ---------- 板块管理 ---------- */
+
+let activeSubId = null;
+let checkedProducts = new Set();
+let dragState = null;
+
+function moveProduct(productId, subId) {
+  const product = db.products.find(item => item.id === productId);
+  if (!product || !findSubBoard(subId)) return;
+  product.boardId = subId;
+  saveData();
+  renderAll();
+  toast('产品已移动到「' + findSubBoard(subId).name + '」');
+}
+
+function renderBoardProducts(board) {
+  const list = db.products.filter(product => (board.children || []).some(sub => sub.id === product.boardId));
+  if (!list.length) return '<div class="empty">该板块暂无产品，可把产品拖到上方子板块</div>';
+  return (board.children || []).map(sub => {
+    const products = list.filter(product => product.boardId === sub.id);
+    if (!products.length) return '';
+    return `<div class="board-product-sub">${esc(sub.name)}</div>` + products.map(product => `
+      <div class="board-product" data-product="${product.id}">
+        <span class="drag-handle" data-drag="${product.id}" aria-label="拖动">⋮⋮</span>
+        <input type="checkbox" data-check="${product.id}" ${checkedProducts.has(product.id) ? 'checked' : ''} aria-label="选择产品">
+        <span class="grow"><strong>${esc(product.name)}</strong><small>${esc(product.model || '')} ${esc(product.spec || '')}</small></span>
+        <span class="price">¥${money(product.price)}</span>
+        <button class="mini-btn" data-edit-product="${product.id}">编辑</button>
+      </div>`).join('');
+  }).join('');
+}
+
+function renderBoardTree() {
+  if (!activeSubId || !findSubBoard(activeSubId)) activeSubId = defaultSubId();
+  $('#boardTree').innerHTML = db.boards.map(board => `
+    <div class="board-section">
+      <div class="big-board-head" data-board="${board.id}">
+        <strong>${esc(board.name)}</strong>
+        <span>
+          <button class="mini-btn" data-edit-board="${board.id}">编辑</button>
+          <button class="mini-btn danger" data-del-board="${board.id}">删除</button>
+        </span>
+      </div>
+      <div class="sub-chips">
+        ${(board.children || []).map(sub => `
+          <span class="chip-wrap">
+            <button class="sub-chip ${sub.id === activeSubId ? 'active' : ''}" data-subboard="${sub.id}">${esc(sub.name)}</button>
+            <button class="chip-mini" data-manage-sub="${board.id}" aria-label="管理子板块">⋯</button>
+          </span>`).join('')}
+        <button class="sub-chip add" data-add-sub="${board.id}">＋ 子板块</button>
+      </div>
+      ${renderBoardProducts(board)}
+    </div>`).join('');
+}
+
+function openBoardForm(id) {
+  const board = id ? db.boards.find(item => item.id === id) : null;
+  const modal = openModal(board ? '编辑大板块' : '新增大板块', `
+    <label class="field"><span>板块名称 *</span><input id="bName" type="text" value="${esc(board ? board.name : '')}" placeholder="例如：轴承类"></label>`,
+    `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveBoard">保存</button>`);
+  $('#saveBoard', modal).addEventListener('click', () => {
+    const name = $('#bName', modal).value.trim();
+    if (!name) return toast('请输入板块名称');
+    if (board) board.name = name;
+    else db.boards.push({ id: uid(), name, children: [{ id: uid(), name: '默认子板块' }] });
+    saveData();
+    modal.remove();
+    renderAll();
+    toast('板块已保存');
+  });
+}
+
+function openSubBoardForm(boardId, id) {
+  const board = db.boards.find(item => item.id === boardId);
+  if (!board) return;
+  const sub = id ? (board.children || []).find(item => item.id === id) : null;
+  const modal = openModal(sub ? '编辑子板块' : '新增子板块', `
+    <label class="field"><span>子板块名称 *</span><input id="sName" type="text" value="${esc(sub ? sub.name : '')}" placeholder="例如：深沟球轴承"></label>`,
+    `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveSub">保存</button>`);
+  $('#saveSub', modal).addEventListener('click', () => {
+    const name = $('#sName', modal).value.trim();
+    if (!name) return toast('请输入子板块名称');
+    if (sub) sub.name = name;
+    else board.children.push({ id: uid(), name });
+    saveData();
+    modal.remove();
+    renderAll();
+    toast('子板块已保存');
+  });
+}
+
+function openSubBoardManager(boardId) {
+  const board = db.boards.find(item => item.id === boardId);
+  if (!board) return;
+  const modal = openModal('管理子板块 · ' + board.name, `
+    ${(board.children || []).map(sub => `
+      <div class="manage-row">
+        <span class="grow">${esc(sub.name)}</span>
+        <button class="mini-btn" data-edit="${sub.id}">编辑</button>
+        <button class="mini-btn danger" data-del="${sub.id}">删除</button>
+      </div>`).join('')}`);
+  modal.addEventListener('click', event => {
+    const edit = event.target.closest('[data-edit]');
+    const del = event.target.closest('[data-del]');
+    if (edit) { modal.remove(); openSubBoardForm(boardId, edit.dataset.edit); }
+    if (del) { modal.remove(); deleteSubBoard(boardId, del.dataset.del); }
+  });
+}
+
+function deleteBoard(id) {
+  if (db.boards.length <= 1) return toast('至少要保留一个大板块');
+  if (!confirm('确定删除该大板块？旗下产品会移到其他板块。')) return;
+  const board = db.boards.find(item => item.id === id);
+  const target = db.boards.find(item => item.id !== id).children[0].id;
+  db.products.forEach(product => {
+    if ((board.children || []).some(sub => sub.id === product.boardId)) product.boardId = target;
+  });
+  db.boards = db.boards.filter(item => item.id !== id);
+  activeSubId = target;
+  saveData();
+  renderAll();
+  toast('大板块已删除');
+}
+
+function deleteSubBoard(boardId, subId) {
+  const board = db.boards.find(item => item.id === boardId);
+  if (!board || board.children.length <= 1) return toast('至少要保留一个子板块');
+  if (!confirm('确定删除该子板块？产品会移到同板块的其他子板块。')) return;
+  const target = board.children.find(item => item.id !== subId).id;
+  db.products.forEach(product => { if (product.boardId === subId) product.boardId = target; });
+  board.children = board.children.filter(item => item.id !== subId);
+  activeSubId = target;
+  saveData();
+  renderAll();
+  toast('子板块已删除');
+}
+
+function openBulkMove() {
+  const ids = Array.from(checkedProducts);
+  if (!ids.length) return toast('请先勾选要移动的产品');
+  const modal = openModal('批量移动到板块', `
+    <p class="hint">已选 ${ids.length} 个产品，请选择目标子板块。</p>
+    <select id="moveTarget">${boardOptions(defaultSubId())}</select>`,
+    `<button class="btn ghost" data-close>取消</button><button class="btn primary" id="doMove">移动</button>`);
+  $('#doMove', modal).addEventListener('click', () => {
+    const target = $('#moveTarget', modal).value;
+    ids.forEach(id => {
+      const product = db.products.find(item => item.id === id);
+      if (product) product.boardId = target;
+    });
+    checkedProducts.clear();
+    saveData();
+    modal.remove();
+    renderAll();
+    toast('已移动 ' + ids.length + ' 个产品');
+  });
+}
+
+function initDrag() {
+  document.addEventListener('pointerdown', event => {
+    const handle = event.target.closest('[data-drag]');
+    if (!handle) return;
+    event.preventDefault();
+    dragState = { id: handle.dataset.drag, x: event.clientX, y: event.clientY, active: false, ghost: null, target: null };
+  });
+  document.addEventListener('pointermove', event => {
+    if (!dragState) return;
+    if (!dragState.active && Math.hypot(event.clientX - dragState.x, event.clientY - dragState.y) < 8) return;
+    if (!dragState.active) {
+      dragState.active = true;
+      const product = db.products.find(item => item.id === dragState.id);
+      const ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      ghost.textContent = product ? product.name : '移动中';
+      document.body.appendChild(ghost);
+      dragState.ghost = ghost;
+    }
+    dragState.ghost.style.left = (event.clientX + 12) + 'px';
+    dragState.ghost.style.top = (event.clientY + 12) + 'px';
+    $$('.sub-chip').forEach(chip => chip.classList.remove('drop-target'));
+    const element = document.elementFromPoint(event.clientX, event.clientY);
+    const chip = element && element.closest('[data-subboard]');
+    if (chip) {
+      chip.classList.add('drop-target');
+      dragState.target = chip.dataset.subboard;
+    } else {
+      dragState.target = null;
+    }
+  });
+  document.addEventListener('pointerup', () => {
+    if (!dragState) return;
+    if (dragState.active && dragState.target) moveProduct(dragState.id, dragState.target);
+    if (dragState.ghost) dragState.ghost.remove();
+    $$('.sub-chip').forEach(chip => chip.classList.remove('drop-target'));
+    dragState = null;
+  });
+  document.addEventListener('pointercancel', () => {
+    if (dragState && dragState.ghost) dragState.ghost.remove();
+    dragState = null;
+  });
+}
+
 /* ---------- 历史清单 ---------- */
 
 function renderRecords() {
@@ -734,9 +1115,12 @@ function openRecord(orderId) {
       <div class="detail-line">
         <div class="item-title">${esc(item.name)} <span class="badge">${esc(item.type || '收货')}</span></div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
-        <div class="detail-row"><span>${item.qty}${esc(item.unit || '')} × ¥${money(item.price)}</span><span class="price">¥${money(item.price * item.qty)}</span></div>
+        <div class="detail-row"><span>${item.qty}${esc(item.unit || '')} × 原价 ¥${money(item.originalPrice)} <span class="discount-price">折后 ¥${money(item.price)}</span></span><span class="price">¥${money(item.lineTotal)}</span></div>
+        ${item.savings > 0 ? `<div class="item-sub">优惠 ¥${money(item.savings)}</div>` : ''}
         ${item.remark ? `<div class="item-sub">备注：${esc(item.remark)}</div>` : ''}
       </div>`).join('')}
+    <div class="detail-row"><span>原价合计</span><span>¥${money(order.originalTotal || 0)}</span></div>
+    <div class="detail-row"><span>优惠金额</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
     <div class="detail-row"><span>总金额</span><span class="price">¥${money(order.total)}</span></div>`,
     `<button class="btn ghost" data-close>关闭</button><button class="btn ghost" id="recordText">文本</button><button class="btn primary" id="recordImage">图片</button><button class="btn danger" id="recordDelete">删除</button>`);
 
@@ -753,6 +1137,16 @@ function openRecord(orderId) {
 }
 
 /* ---------- 我的：统计与备份 ---------- */
+
+function renderDiscountSettings() {
+  const rule = db.settings.discount;
+  $('#discountEnabled').checked = !!rule.enabled;
+  $('#discountPercent').value = rule.percent;
+  $('#discountBoards').innerHTML = db.boards.map(board => `
+    <label class="check-line"><input type="checkbox" data-rule-board="${board.id}" ${rule.boardIds.includes(board.id) ? 'checked' : ''}> ${esc(board.name)}（整个大板块）</label>
+    ${(board.children || []).map(sub => `<label class="check-line sub"><input type="checkbox" data-rule-sub="${sub.id}" ${rule.boardIds.includes(sub.id) ? 'checked' : ''}> ${esc(sub.name)}</label>`).join('')}
+  `).join('');
+}
 
 function renderStats() {
   $('#statProducts').textContent = db.products.length;
@@ -779,7 +1173,7 @@ function importData(file) {
       const parsed = JSON.parse(reader.result);
       if (!parsed || !Array.isArray(parsed.products) || !Array.isArray(parsed.orders)) throw new Error('bad format');
       if (!confirm('导入将覆盖当前全部数据，确定继续？')) return;
-      db = { products: parsed.products, orders: parsed.orders };
+      db = normalizeData(parsed);
       const images = parsed.images || {};
       await Promise.all(Object.keys(images).map(key => storeImage(key, images[key])));
       saveData();
@@ -798,9 +1192,11 @@ function importData(file) {
 function renderAll() {
   renderHome();
   renderSheet();
+  renderBoardTree();
   renderProducts();
   renderRecords();
   renderStats();
+  renderDiscountSettings();
 }
 
 function switchTab(tab) {
@@ -809,14 +1205,22 @@ function switchTab(tab) {
   $('#tab-' + tab).classList.add('active');
   const titles = {
     home: ['产品', '点加减号填数量，自动汇总清单'],
-    sheet: ['清单', '客户信息 / 明细 / 总金额'],
+    sheet: ['清单', '客户信息 / 原价 / 折扣价 / 总金额'],
+    board: ['板块', '自定义大板块与子板块，拖拽移动产品'],
     products: ['产品库', '新增、编辑、批量导入与图片'],
     records: ['记录', '已保存的清单'],
-    me: ['我的', '统计与数据管理']
+    me: ['我的', '统计、折扣设置与数据管理']
   };
   $('#pageTitle').textContent = titles[tab][0];
   $('#pageSubtitle').textContent = titles[tab][1];
-  const refresh = { home: renderHome, sheet: renderSheet, products: renderProducts, records: renderRecords, me: renderStats };
+  const refresh = {
+    home: renderHome,
+    sheet: renderSheet,
+    board: renderBoardTree,
+    products: renderProducts,
+    records: renderRecords,
+    me: () => { renderStats(); renderDiscountSettings(); }
+  };
   if (refresh[tab]) refresh[tab]();
   window.scrollTo(0, 0);
 }
@@ -855,7 +1259,7 @@ function bindEvents() {
     if (!product || !Number.isInteger(value) || value < 0) return;
     setQty(product.id, value);
     const line = $('.line-total', row);
-    if (line) line.textContent = '¥' + money(value * (Number(product.price) || 0));
+    if (line) line.textContent = '¥' + money(value * Math.round((Number(product.price) || 0) * discountRate(product) * 100) / 100);
     row.classList.toggle('selected', value > 0);
     updateHomeBadge();
   });
@@ -928,6 +1332,42 @@ function bindEvents() {
   $('#bulkImport').addEventListener('click', openBulkImport);
   $('#downloadTemplate').addEventListener('click', downloadTemplate);
 
+  $('#addBoard').addEventListener('click', () => openBoardForm(null));
+  $('#bulkMove').addEventListener('click', openBulkMove);
+  $('#boardTree').addEventListener('click', event => {
+    const sub = event.target.closest('[data-subboard]');
+    if (sub) { activeSubId = sub.dataset.subboard; renderBoardTree(); return; }
+    const addSub = event.target.closest('[data-add-sub]');
+    if (addSub) return openSubBoardForm(addSub.dataset.addSub, null);
+    const manageSub = event.target.closest('[data-manage-sub]');
+    if (manageSub) return openSubBoardManager(manageSub.dataset.manageSub);
+    const editBoard = event.target.closest('[data-edit-board]');
+    if (editBoard) return openBoardForm(editBoard.dataset.editBoard);
+    const delBoard = event.target.closest('[data-del-board]');
+    if (delBoard) return deleteBoard(delBoard.dataset.delBoard);
+    const editProduct = event.target.closest('[data-edit-product]');
+    if (editProduct) return openProductForm(editProduct.dataset.editProduct);
+  });
+  $('#boardTree').addEventListener('input', event => {
+    const check = event.target.closest('[data-check]');
+    if (!check) return;
+    if (check.checked) checkedProducts.add(check.dataset.check);
+    else checkedProducts.delete(check.dataset.check);
+  });
+  initDrag();
+
+  $('#saveDiscount').addEventListener('click', () => {
+    const percent = Number($('#discountPercent').value);
+    if (!isFinite(percent) || percent <= 0 || percent > 100) return toast('折扣率需在 1～100 之间');
+    const boardIds = [];
+    $$('[data-rule-board]').forEach(input => { if (input.checked) boardIds.push(input.dataset.ruleBoard); });
+    $$('[data-rule-sub]').forEach(input => { if (input.checked) boardIds.push(input.dataset.ruleSub); });
+    db.settings.discount = { enabled: $('#discountEnabled').checked, percent, boardIds };
+    saveData();
+    renderAll();
+    toast('折扣设置已保存');
+  });
+
   $('#recordList').addEventListener('click', event => {
     const item = event.target.closest('[data-order]');
     if (item) openRecord(item.dataset.order);
@@ -958,7 +1398,7 @@ function bindEvents() {
   $('#clearData').addEventListener('click', async () => {
     if (!confirm('确定清空全部产品、清单和图片？此操作不可恢复。')) return;
     if (!confirm('再次确认：真的要清空所有数据吗？')) return;
-    db = { products: [], orders: [] };
+    db = normalizeData({});
     sheet = blankSheet();
     imageCache.clear();
     Object.keys(localStorage).filter(key => key.startsWith('img_')).forEach(key => localStorage.removeItem(key));

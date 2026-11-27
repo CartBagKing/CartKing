@@ -333,3 +333,35 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 /* 记录详情 */
 .detail-line { border-top: 1px solid var(--line); padding: 10px 0; }
 .detail-line:first-of-type { border-top: 0; }
+
+/* 板块与折扣 */
+.board-section { background: #fff; border-radius: var(--radius); padding: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(16,24,40,.06); }
+.big-board-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.big-board-head strong { font-size: 16px; }
+.mini-btn { border: 1px solid var(--line); background: #f9fafb; color: var(--muted); border-radius: 7px; padding: 4px 8px; font-size: 11px; margin-left: 4px; }
+.mini-btn.danger { color: var(--danger); }
+.sub-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 4px; }
+.chip-wrap { display: inline-flex; align-items: center; }
+.sub-chip { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.sub-chip.active { border-color: var(--primary); background: #eff6ff; color: var(--primary); font-weight: 700; }
+.sub-chip.add { border-style: dashed; color: var(--primary); }
+.chip-mini { border: 1px solid var(--line); border-left: 0; background: #fff; color: var(--muted); border-radius: 0 8px 8px 0; padding: 6px 7px; font-size: 12px; }
+.sub-chip.drop-target { background: #dbeafe; border-color: var(--primary); }
+.board-product-sub { font-size: 12px; color: var(--muted); margin: 10px 0 5px; font-weight: 600; }
+.board-product { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.drag-handle { color: var(--muted); font-size: 17px; touch-action: none; cursor: grab; user-select: none; padding: 0 4px; }
+.board-product .grow { display: flex; flex-direction: column; line-height: 1.35; }
+.board-product small { color: var(--muted); font-size: 11px; }
+.board-product input[type=checkbox] { width: 18px; height: 18px; min-height: 18px; margin: 0; }
+.drag-ghost { position: fixed; z-index: 200; background: #1f2937; color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 13px; pointer-events: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+.manage-row { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.check-line { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 13px; }
+.check-line input { width: 18px; height: 18px; min-height: 18px; margin: 0; }
+.check-line.sub { padding-left: 20px; color: var(--muted); }
+.discount-boards { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 8px 0 10px; }
+
+/* 折扣价与优惠 */
+.discount-price { color: var(--ok); font-weight: 700; }
+.save-text { color: var(--ok); }
+.si-saving { font-size: 12px; color: var(--ok); margin-top: 4px; }
+.si-line { flex-wrap: wrap; gap: 4px 10px; }

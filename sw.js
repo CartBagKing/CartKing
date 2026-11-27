@@ -1,9 +1,10 @@
-const CACHE_NAME = 'jxc-kai-dan-v3';
+const CACHE_NAME = 'jxc-kai-dan-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './xlsx.full.min.js',
   './manifest.webmanifest',
   './icon.svg'
 ];
