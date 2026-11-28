@@ -167,7 +167,8 @@ function normalizeOrderStatus(order) {
   if (!ORDER_STATUSES.includes(order.status)) order.status = order.paid ? '完成' : '待处理';
   const payable = Number(order.payable != null ? order.payable : order.total) || 0;
   const paidAmount = Number(order.paidAmount);
-  order.paidAmount = isFinite(paidAmount) ? Math.round(paidAmount * 100) / 100 : 0;
+  const normalizedPaid = isFinite(paidAmount) ? Math.round(paidAmount * 100) / 100 : 0;
+  order.paidAmount = normalizedPaid > 0 ? normalizedPaid : 0;
   order.paid = order.paymentStatus === '已付款' || (payable > 0 && order.paidAmount >= payable);
   if (order.paid && order.paymentStatus === '未付款') order.paymentStatus = '已付款';
   return order;
@@ -251,13 +252,7 @@ function itemSmallStampHtml(item, includeConfirm = false) {
 }
 
 function itemStampHtml(item, includeConfirm = false) {
-  if (useBigDeliveryStamp(item)) {
-    const extra = itemStampLabels(item)
-      .filter(value => value !== '交付')
-      .map(value => stampHtml(value))
-      .join('');
-    return stampHtml('交付', true) + extra;
-  }
+  if (useBigDeliveryStamp(item)) return stampHtml('交付', true);
   return itemSmallStampHtml(item, includeConfirm);
 }
 
@@ -412,19 +407,21 @@ function loadSheet() {
     const raw = localStorage.getItem(SHEET_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return {
+      const loaded = {
         id: s.id || uid(),
         no: s.no || makeOrderNo(),
         date: s.date || todayStr(),
         customer: Object.assign({ name: '', address: '', recipient: '', phone: '' }, s.customer || {}),
         qty: s.qty && typeof s.qty === 'object' ? s.qty : {},
         lines: Array.isArray(s.lines) ? s.lines : [],
-        paidAmount: Number(s.paidAmount) || 0,
+        paidAmount: Math.max(0, Number(s.paidAmount) || 0),
         discountAmount: Number(s.discountAmount) || 0,
         signature: s.signature || '',
         status: s.status || '待处理',
         createdAt: s.createdAt || Date.now()
       };
+      migrateSheetLines(loaded);
+      return loaded;
     }
   } catch (err) {
     console.warn('读取清单失败', err);
@@ -505,14 +502,14 @@ function setQty(productId, qty) {
   saveSheetState();
 }
 
-function migrateSheetLines() {
-  sheet.lines = Array.isArray(sheet.lines) ? sheet.lines : [];
-  sheet.lines.forEach(line => { if (!line.id) line.id = uid(); });
-  const covered = new Set(sheet.lines.filter(line => (Number(line.qty) || 0) > 0).map(line => line.productId));
-  Object.keys(sheet.qty || {}).forEach(productId => {
-    const info = sheet.qty[productId];
+function migrateSheetLines(target) {
+  target.lines = Array.isArray(target.lines) ? target.lines : [];
+  target.lines.forEach(line => { if (!line.id) line.id = uid(); });
+  const covered = new Set(target.lines.filter(line => (Number(line.qty) || 0) > 0).map(line => line.productId));
+  Object.keys(target.qty || {}).forEach(productId => {
+    const info = target.qty[productId];
     if (!info || (Number(info.qty) || 0) <= 0 || covered.has(productId)) return;
-    sheet.lines.push({
+    target.lines.push({
       id: uid(),
       productId,
       qty: Number(info.qty),
@@ -522,13 +519,13 @@ function migrateSheetLines() {
       remark: info.remark || ''
     });
   });
-  sheet.lines = sheet.lines.filter(line => (Number(line.qty) || 0) > 0);
+  target.lines = target.lines.filter(line => (Number(line.qty) || 0) > 0);
 }
 
 function sheetItems() {
-  migrateSheetLines();
+  const productMap = new Map(db.products.map(product => [product.id, product]));
   return (sheet.lines || []).map(line => {
-    const product = db.products.find(entry => entry.id === line.productId);
+    const product = productMap.get(line.productId);
     if (!product) return null;
     const qty = Number(line.qty) || 0;
     const originalPrice = Number(product.price) || 0;
@@ -2199,7 +2196,7 @@ function openRecord(orderId) {
     const value = itemValues(item);
     const delta = Math.round(Math.abs(value.price) * value.qty * 100) / 100;
     if (next === '付款') order.paidAmount = Math.round(((Number(order.paidAmount) || 0) + delta) * 100) / 100;
-    else order.paidAmount = Math.round(((Number(order.paidAmount) || 0) - delta) * 100) / 100;
+    else order.paidAmount = Math.max(0, Math.round(((Number(order.paidAmount) || 0) - delta) * 100) / 100);
     item.paymentStatus = next;
     recalcOrder(order);
     const allPaid = order.items.length > 0 && order.items.every(row => row.paymentStatus === '付款');
@@ -2234,7 +2231,7 @@ function openRecord(orderId) {
       (order.items || []).forEach(row => {
         if (row.paymentStatus !== '付款') return;
         const value = itemValues(row);
-        order.paidAmount = Math.round(((Number(order.paidAmount) || 0) - Math.round(Math.abs(value.price) * value.qty * 100) / 100) * 100) / 100;
+        order.paidAmount = Math.max(0, Math.round(((Number(order.paidAmount) || 0) - Math.round(Math.abs(value.price) * value.qty * 100) / 100) * 100) / 100);
         row.paymentStatus = '未付款';
       });
     } else {
@@ -2379,8 +2376,7 @@ function buildStatChartData(rows) {
       key: def.key,
       label: def.label,
       qty: Math.round(matched.reduce((sum, row) => sum + Math.abs(row.qty), 0) * 100) / 100,
-      amount: Math.round(matched.reduce((sum, row) => sum + Math.abs(row.amount), 0) * 100) / 100,
-      signedAmount: Math.round(matched.reduce((sum, row) => sum + row.amount, 0) * 100) / 100
+      amount: Math.round(matched.reduce((sum, row) => sum + Math.abs(row.amount), 0) * 100) / 100
     };
   });
   const totalQty = metrics[0].qty;
@@ -2689,7 +2685,7 @@ function bindEvents() {
     const unitPrice = product ? Math.round((Number(product.price) || 0) * discountRate(product) * 100) / 100 : 0;
     const delta = Math.round(unitPrice * (Number(line.qty) || 0) * 100) / 100;
     if (next === '付款') sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) + delta) * 100) / 100;
-    else sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) - delta) * 100) / 100;
+    else sheet.paidAmount = Math.max(0, Math.round(((Number(sheet.paidAmount) || 0) - delta) * 100) / 100);
     line.paymentStatus = next;
     saveSheetState();
     updatePayToggle(field, line.paymentStatus);
