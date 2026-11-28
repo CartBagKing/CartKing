@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jxc-kai-dan-v8';
+const CACHE_NAME = 'jxc-kai-dan-v9';
 const APP_SHELL = [
   './',
   './index.html',

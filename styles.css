@@ -406,6 +406,16 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .stamp.return { color: #ea580c; }
 .stamp.exchange { color: #7c3aed; }
 .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.detail-section-title { font-size: 13px; font-weight: 700; color: var(--muted); margin: 12px 0 6px; }
+.status-tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f3f4f6; color: var(--muted); line-height: 1.6; white-space: nowrap; }
+.status-tag.ok { background: #ecfdf5; color: #047857; }
+.status-tag.warn { background: #fffbeb; color: #b45309; }
+.status-tag.info { background: #eff6ff; color: #1d4ed8; }
+.status-tag.partial { background: #fff7ed; color: #c2410c; }
+.record-status-row, .si-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.status-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.status-form label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); min-width: 0; }
+.status-form select, .status-form input { min-height: 36px; padding: 7px 9px; font-size: 13px; }
 .modal-foot { flex-wrap: wrap; }
 .modal-foot .btn { flex: 1 1 30%; font-size: 13px; padding: 9px; min-height: 38px; }
 

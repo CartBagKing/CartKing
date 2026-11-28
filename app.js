@@ -131,10 +131,80 @@ function defaultLeafId(subId) {
   return sub && sub.children && sub.children[0] ? sub.children[0].id : '';
 }
 
+const ITEM_TYPES = ['收货', '退货', '换新', '换货', '质量换新', '厂家补发'];
+const ITEM_DELIVERY_STATUSES = ['已收', '待发', '待厂家补发'];
+const PAYMENT_STATUSES = ['未付款', '部分付款', '已付款'];
+const DELIVERY_STATUSES = ['未发货', '部分收货', '已收货'];
+const AFTER_SALES_STATUSES = ['正常', '待换货', '待厂家补发', '已补发'];
+const ORDER_STATUSES = ['待处理', '完成'];
+
 function typeFactor(type) {
   if (type === '退货') return -1;
-  if (type === '换货') return 0;
+  if (type === '换新' || type === '换货' || type === '质量换新' || type === '厂家补发') return 0;
   return 1;
+}
+
+function normalizeOrderStatus(order) {
+  order.paid = !!order.paid;
+  if (!PAYMENT_STATUSES.includes(order.paymentStatus)) order.paymentStatus = order.paid ? '已付款' : '未付款';
+  if (!DELIVERY_STATUSES.includes(order.deliveryStatus)) order.deliveryStatus = order.paid ? '已收货' : '未发货';
+  if (!AFTER_SALES_STATUSES.includes(order.afterSalesStatus)) order.afterSalesStatus = '正常';
+  if (!ORDER_STATUSES.includes(order.status)) order.status = order.paid ? '完成' : '待处理';
+  const payable = Number(order.payable != null ? order.payable : order.total) || 0;
+  const paidAmount = Number(order.paidAmount);
+  order.paidAmount = isFinite(paidAmount) && paidAmount >= 0
+    ? Math.min(payable, Math.round(paidAmount * 100) / 100)
+    : (order.paymentStatus === '已付款' ? payable : 0);
+  order.paid = order.paymentStatus === '已付款' || (payable > 0 && order.paidAmount >= payable);
+  if (order.paid && order.paymentStatus === '未付款') order.paymentStatus = '已付款';
+  return order;
+}
+
+function normalizeItemStatus(item) {
+  if (!item.type) item.type = '收货';
+  if (!ITEM_TYPES.includes(item.type)) item.type = '收货';
+  if (!ITEM_DELIVERY_STATUSES.includes(item.deliveryStatus)) {
+    item.deliveryStatus = (item.type === '换新' || item.type === '换货' || item.type === '质量换新' || item.type === '厂家补发')
+      ? '待厂家补发'
+      : '已收';
+  }
+  item.remark = item.remark || '';
+  return item;
+}
+
+function statusClass(value) {
+  if (value === '完成' || value === '已付款' || value === '已收货' || value === '已收' || value === '已补发' || value === '正常') return 'ok';
+  if (value === '未付款' || value === '未发货' || value === '待处理' || value === '待发') return 'warn';
+  if (value === '待厂家补发' || value === '待换货' || value === '换新' || value === '换货' || value === '质量换新' || value === '厂家补发') return 'info';
+  if (value === '部分付款' || value === '部分收货') return 'partial';
+  return '';
+}
+
+function statusTag(label, value) {
+  if (!value) return '';
+  return `<span class="status-tag ${statusClass(value)}">${esc(label ? label + '：' : '')}${esc(value)}</span>`;
+}
+
+function itemStatusText(item) {
+  const parts = [item.type || '收货', item.deliveryStatus || '已收'];
+  if ((item.type === '换新' || item.type === '换货' || item.type === '质量换新' || item.type === '厂家补发') && item.remark) {
+    parts.push(item.remark);
+  }
+  return parts.join(' / ');
+}
+
+function buildPendingLines(order) {
+  const lines = [];
+  const payable = Number(order.payable != null ? order.payable : order.total) || 0;
+  const paid = Number(order.paidAmount) || 0;
+  if (payable > paid && (order.paymentStatus === '未付款' || order.paymentStatus === '部分付款')) {
+    lines.push(`待收款：¥${money(payable - paid)}`);
+  }
+  (order.items || []).forEach(item => {
+    if (item.deliveryStatus === '待发') lines.push(`待发货：${item.name} × ${item.qty}${item.unit || ''}`);
+    if (item.deliveryStatus === '待厂家补发') lines.push(`待厂家补发：${item.name} × ${item.qty}${item.unit || ''}（${item.type || '收货'}）`);
+  });
+  return lines;
 }
 
 function itemValues(item) {
@@ -201,13 +271,14 @@ function normalizeData(parsed) {
     order.paid = !!order.paid;
     order.signature = order.signature || '';
     (order.items || []).forEach(item => {
-      if (!item.type) item.type = '收货';
+      normalizeItemStatus(item);
       item.originalPrice = item.originalPrice != null ? item.originalPrice : Number(item.price) || 0;
       item.lineTotal = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * typeFactor(item.type) * 100) / 100;
       item.originalTotal = item.originalPrice * (Number(item.qty) || 0);
       item.savings = Math.max(0, Math.round((item.originalPrice - (Number(item.price) || 0)) * (Number(item.qty) || 0) * 100) / 100);
     });
     recalcOrder(order);
+    normalizeOrderStatus(order);
   });
   return { products, orders, boards, settings };
 }
@@ -330,6 +401,7 @@ function sheetItems() {
         qty,
         type,
         factor,
+        deliveryStatus: info.deliveryStatus || (type === '换新' || type === '换货' || type === '质量换新' || type === '厂家补发' ? '待厂家补发' : '已收'),
         remark: info.remark || '',
         lineTotal: Math.round(price * qty * factor * 100) / 100,
         originalTotal: originalPrice * qty,
@@ -351,6 +423,12 @@ function currentOrder() {
     savingsTotal: items.reduce((sum, item) => sum + item.savings, 0),
     discountAmount: Number(sheet.discountAmount) || 0,
     signature: sheet.signature || '',
+    paymentStatus: '未付款',
+    paidAmount: 0,
+    deliveryStatus: '未发货',
+    afterSalesStatus: '正常',
+    status: '待处理',
+    paid: false,
     createdAt: sheet.createdAt
   });
 }
@@ -718,7 +796,7 @@ function renderSheet() {
       <div class="sheet-item" data-pid="${item.productId}">
         <div class="si-head">
           <span class="si-name">${esc(item.name)}</span>
-          ${item.type === '收货' ? `<span class="badge">收货</span>` : `<span class="stamp ${item.type === '退货' ? 'return' : 'exchange'}">${item.type}</span>`}
+          <span class="si-badges">${statusTag('', item.type)}${statusTag('', item.deliveryStatus)}</span>
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
@@ -730,11 +808,16 @@ function renderSheet() {
         <div class="si-edit">
           <label><span>类型</span>
             <select data-type="${item.productId}">
-              ${['收货', '退货', '换货'].map(type => `<option value="${type}" ${item.type === type ? 'selected' : ''}>${type}</option>`).join('')}
+              ${ITEM_TYPES.map(type => `<option value="${type}" ${item.type === type ? 'selected' : ''}>${type}</option>`).join('')}
+            </select>
+          </label>
+          <label><span>状态</span>
+            <select data-delivery="${item.productId}">
+              ${ITEM_DELIVERY_STATUSES.map(status => `<option value="${status}" ${item.deliveryStatus === status ? 'selected' : ''}>${status}</option>`).join('')}
             </select>
           </label>
           <label class="grow"><span>备注</span>
-            <input type="text" data-remark="${item.productId}" value="${esc(item.remark)}" placeholder="可输入文字">
+            <input type="text" data-remark="${item.productId}" value="${esc(item.remark)}" placeholder="例如：换成种植剪 / 厂家补发">
           </label>
         </div>
       </div>`).join('')
@@ -755,15 +838,26 @@ function saveSheet() {
   const items = sheetItems();
   if (!items.length) return toast('清单还没有产品');
   const existingIndex = db.orders.findIndex(order => order.id === sheet.id);
-  const order = Object.assign(currentOrder(), {
+  const previous = existingIndex >= 0 ? db.orders[existingIndex] : null;
+  const preserved = previous ? {
+    paymentStatus: previous.paymentStatus,
+    paidAmount: previous.paidAmount,
+    deliveryStatus: previous.deliveryStatus,
+    afterSalesStatus: previous.afterSalesStatus,
+    status: previous.status,
+    paid: previous.paid
+  } : {};
+  const order = Object.assign(currentOrder(), preserved, {
     items: items.map(item => {
       const copy = Object.assign({}, item);
       delete copy.lineTotal;
       return copy;
     }),
-    createdAt: existingIndex >= 0 ? db.orders[existingIndex].createdAt : Date.now(),
+    createdAt: previous ? previous.createdAt : Date.now(),
     updatedAt: Date.now()
   });
+  recalcOrder(order);
+  normalizeOrderStatus(order);
   if (existingIndex >= 0) db.orders[existingIndex] = order;
   else db.orders.push(order);
   saveData();
@@ -781,14 +875,24 @@ function buildSheetText(order) {
     '收货地址：' + (order.customer.address || '—'),
     '收货人：' + (order.customer.recipient || '—'),
     '联系方式：' + (order.customer.phone || '—'),
+    '付款状态：' + (order.paymentStatus || '未付款') + '  已收：¥' + money(order.paidAmount || 0),
+    '交付状态：' + (order.deliveryStatus || '未发货') + '  售后状态：' + (order.afterSalesStatus || '正常'),
+    '订单状态：' + (order.status || '待处理'),
     '------------------------'
   ];
   order.items.forEach((item, index) => {
     lines.push(`${index + 1}. ${item.name}`);
     lines.push(`   型号：${item.model || '—'}  规格：${item.spec || '—'}`);
-    lines.push(`   数量：${item.qty}${item.unit || ''}  原价：¥${money(item.originalPrice)}  折后：¥${money(item.price)}  金额：¥${money(item.lineTotal)}  优惠：¥${money(item.savings)}  类型：${item.type || '收货'}`);
+    lines.push(`   数量：${item.qty}${item.unit || ''}  原价：¥${money(item.originalPrice)}  折后：¥${money(item.price)}  金额：¥${money(item.lineTotal)}  优惠：¥${money(item.savings)}`);
+    lines.push(`   类型：${item.type || '收货'}  状态：${item.deliveryStatus || '已收'}`);
     if (item.remark) lines.push('   备注：' + item.remark);
   });
+  const pendingLines = buildPendingLines(order);
+  if (pendingLines.length) {
+    lines.push('------------------------');
+    lines.push('待办事项：');
+    pendingLines.forEach(line => lines.push('  ' + line));
+  }
   lines.push('------------------------');
   lines.push('原价合计：¥' + money(order.originalTotal || 0));
   lines.push('商品优惠：¥' + money(order.savingsTotal || 0));
@@ -920,16 +1024,26 @@ async function drawSheetCanvas(order) {
   push(`客户名称：${order.customer.name || '—'}`, 24, true);
   push(`收货地址：${order.customer.address || '—'}`, 22, false, '#555');
   push(`收货人：${order.customer.recipient || '—'}    联系方式：${order.customer.phone || '—'}`, 22, false, '#555');
+  push(`付款状态：${order.paymentStatus || '未付款'}    已收：¥${money(order.paidAmount || 0)}`, 22, true, '#2563eb');
+  push(`交付状态：${order.deliveryStatus || '未发货'}    售后状态：${order.afterSalesStatus || '正常'}`, 22, false, '#555');
+  push(`订单状态：${order.status || '待处理'}`, 24, true, '#dc2626');
   push('────────────────────────────', 20, false, '#aaa', 10);
 
   order.items.forEach((item, index) => {
     push(`${index + 1}. ${item.name}`, 26, true);
     push(`型号：${item.model || '—'}    规格：${item.spec || '—'}`, 22, false, '#555');
     push(`数量：${item.qty}${item.unit || ''}    原价：¥${money(item.originalPrice)}    折后：¥${money(item.price)}    优惠：¥${money(item.savings)}`, 24);
-    push(`金额：¥${money(item.lineTotal)}    类型：${item.type || '收货'}`, 24);
+    push(`金额：¥${money(item.lineTotal)}    类型：${item.type || '收货'}    状态：${item.deliveryStatus || '已收'}`, 24);
     if (item.remark) push(`备注：${item.remark}`, 22, false, '#555');
     push('·', 16, false, '#ccc', 2);
   });
+
+  const pendingLines = buildPendingLines(order);
+  if (pendingLines.length) {
+    push('────────────────────────────', 20, false, '#aaa', 10);
+    push('待办事项', 26, true, '#dc2626');
+    pendingLines.forEach(line => push(line, 22, false, '#dc2626'));
+  }
 
   push('────────────────────────────', 20, false, '#aaa', 10);
   push(`原价合计：¥${money(order.originalTotal || 0)}    商品优惠：¥${money(order.savingsTotal || 0)}`, 24, false, '#059669', 8);
@@ -1583,26 +1697,37 @@ function renderRecords() {
   const keyword = ($('#recordSearch').value || '').trim().toLowerCase();
   const orders = db.orders
     .filter(order => {
+      normalizeOrderStatus(order);
       if (!keyword) return true;
       const customer = order.customer || {};
-      const haystack = [order.no, order.date, customer.name, customer.address, customer.recipient, customer.phone]
-        .concat((order.items || []).flatMap(item => [item.name, item.model, item.spec, item.remark]))
+      const haystack = [order.no, order.date, customer.name, customer.address, customer.recipient, customer.phone,
+        order.paymentStatus, order.deliveryStatus, order.afterSalesStatus, order.status]
+        .concat((order.items || []).flatMap(item => [item.name, item.model, item.spec, item.remark, item.type, item.deliveryStatus]))
         .map(value => String(value || '').toLowerCase())
         .join(' ');
       return haystack.includes(keyword);
     })
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('#recordList').innerHTML = orders.length
-    ? orders.map(order => `
+    ? orders.map(order => {
+      const pendingFactory = (order.items || []).filter(item => item.deliveryStatus === '待厂家补发').length;
+      return `
       <div class="list-item" data-order="${order.id}">
         <div class="item-head">
           <div>
-            <div class="item-title">${esc(order.no)} ${order.paid ? '<span class="stamp paid">已付款</span>' : ''}</div>
+            <div class="item-title">${esc(order.no)} ${statusTag('', order.status)}</div>
             <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品</div>
+            <div class="record-status-row">
+              ${statusTag('付款', order.paymentStatus)}
+              ${statusTag('交付', order.deliveryStatus)}
+              ${statusTag('售后', order.afterSalesStatus)}
+              ${pendingFactory ? statusTag('待厂家补发', pendingFactory + ' 项') : ''}
+            </div>
           </div>
-          <div class="item-right"><div class="price">¥${money(order.payable != null ? order.payable : order.total)}</div></div>
+          <div class="item-right"><div class="price">¥${money(order.payable != null ? order.payable : order.total)}</div><div class="item-sub">已收 ¥${money(order.paidAmount || 0)}</div></div>
         </div>
-      </div>`).join('')
+      </div>`;
+    }).join('')
     : '<div class="empty">还没有保存的清单</div>';
 }
 
@@ -1627,6 +1752,7 @@ function loadOrderIntoSheet(order) {
     sheet.qty[product.id] = {
       qty: Number(item.qty) || 1,
       type: item.type || '收货',
+      deliveryStatus: item.deliveryStatus || '已收',
       remark: item.remark || ''
     };
   });
@@ -1640,49 +1766,134 @@ function openRecord(orderId) {
   const order = db.orders.find(item => item.id === orderId);
   if (!order) return;
   recalcOrder(order);
+  normalizeOrderStatus(order);
   const customer = order.customer || {};
+  const pendingLines = buildPendingLines(order);
   const modal = openModal('清单 ' + order.no, `
-    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong><span id="paidStamp" class="stamp paid" style="display:${order.paid ? 'inline-block' : 'none'}">已付款</span></div>
+    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong>${statusTag('', order.status)}</div>
     <div class="detail-row"><span>日期</span><span>${esc(order.date)}</span></div>
     <div class="detail-row"><span>客户名称</span><span>${esc(customer.name || '—')}</span></div>
     <div class="detail-row"><span>收货地址</span><span>${esc(customer.address || '—')}</span></div>
     <div class="detail-row"><span>收货人</span><span>${esc(customer.recipient || '—')}</span></div>
     <div class="detail-row"><span>联系方式</span><span>${esc(customer.phone || '—')}</span></div>
-    <div style="border-top:1px solid var(--line);margin:8px 0"></div>
-    ${order.items.map(item => {
+
+    <div class="detail-section-title">订单状态</div>
+    <div class="status-form">
+      <label><span>付款状态</span><select id="recordPaymentStatus">${PAYMENT_STATUSES.map(value => `<option value="${value}" ${order.paymentStatus === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+      <label><span>已收金额</span><input id="recordPaidAmount" type="number" min="0" step="0.01" value="${money(order.paidAmount || 0)}"></label>
+      <label><span>交付状态</span><select id="recordDeliveryStatus">${DELIVERY_STATUSES.map(value => `<option value="${value}" ${order.deliveryStatus === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+      <label><span>售后状态</span><select id="recordAfterStatus">${AFTER_SALES_STATUSES.map(value => `<option value="${value}" ${order.afterSalesStatus === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+      <label><span>订单状态</span><select id="recordStatus">${ORDER_STATUSES.map(value => `<option value="${value}" ${order.status === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+    </div>
+    <div class="record-status-row">
+      ${statusTag('付款', order.paymentStatus)}
+      ${statusTag('交付', order.deliveryStatus)}
+      ${statusTag('售后', order.afterSalesStatus)}
+    </div>
+
+    <div class="detail-section-title">明细状态</div>
+    ${order.items.map((item, index) => {
       const value = itemValues(item);
       return `
       <div class="detail-line">
         <div class="item-title">
           ${esc(item.name)}
-          ${value.type === '收货' ? `<span class="badge">收货</span>` : `<span class="stamp ${value.type === '退货' ? 'return' : 'exchange'}">${value.type}</span>`}
+          ${statusTag('', item.type)}
+          ${statusTag('', item.deliveryStatus)}
         </div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="detail-row"><span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span></div>
         ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
-        ${item.remark ? `<div class="item-sub">备注：${esc(item.remark)}</div>` : ''}
+        <div class="si-edit">
+          <label><span>类型</span><select data-record-item-type="${index}">${ITEM_TYPES.map(type => `<option value="${type}" ${item.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>
+          <label><span>状态</span><select data-record-item-delivery="${index}">${ITEM_DELIVERY_STATUSES.map(status => `<option value="${status}" ${item.deliveryStatus === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label>
+          <label class="grow"><span>备注</span><input type="text" data-record-item-remark="${index}" value="${esc(item.remark || '')}" placeholder="例如：换成种植剪 / 厂家补发"></label>
+        </div>
       </div>`;
     }).join('')}
+
+    ${pendingLines.length ? `<div class="detail-section-title">待办事项</div>${pendingLines.map(line => `<div class="item-sub">${esc(line)}</div>`).join('')}` : ''}
+
     <div class="detail-row"><span>原价合计</span><span>¥${money(order.originalTotal || 0)}</span></div>
     <div class="detail-row"><span>商品优惠</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
     <div class="detail-row"><span>整单优惠</span><span class="save-text">¥${money(order.discountAmount || 0)}</span></div>
     <div class="detail-row"><span>应付金额</span><span class="price">¥${money(order.payable != null ? order.payable : order.total)}</span></div>
+    <div class="detail-row"><span>已收金额</span><span class="price">¥${money(order.paidAmount || 0)}</span></div>
     ${order.signature ? `<div class="detail-line"><div class="item-sub">客户 / 收货人签名</div><img class="signature-preview" src="${esc(order.signature)}" alt="签名"></div>` : ''}`,
     `<button class="btn ghost" data-close>关闭</button>
+     <button class="btn primary" id="recordSaveStatus">保存状态</button>
+     <button class="btn ghost" id="recordComplete">${order.status === '完成' ? '取消完成' : '标记完成'}</button>
      <button class="btn ghost" id="recordEdit">跳转到清单</button>
-     <button class="btn ghost" id="recordPaid">${order.paid ? '取消已付款' : '标记已付款'}</button>
      <button class="btn ghost" id="recordSignature">${order.signature ? '重新签名' : '手写签名'}</button>
      <button class="btn ghost" id="recordText">文本</button>
-     <button class="btn primary" id="recordImage">图片</button>
+     <button class="btn ghost" id="recordImage">图片</button>
      <button class="btn danger" id="recordDelete">删除</button>`);
 
-  $('#recordPaid', modal).addEventListener('click', event => {
-    order.paid = !order.paid;
+  const refreshRecord = () => {
     saveData();
-    $('#paidStamp', modal).style.display = order.paid ? 'inline-block' : 'none';
-    event.target.textContent = order.paid ? '取消已付款' : '标记已付款';
+    modal.remove();
+    openRecord(order.id);
     renderAll();
-    toast(order.paid ? '已标记为已付款' : '已取消已付款');
+  };
+
+  $$('[data-record-item-type]', modal).forEach(select => {
+    select.addEventListener('change', () => {
+      const value = select.value;
+      if (value === '换新' || value === '换货' || value === '质量换新' || value === '厂家补发') {
+        const delivery = $(`[data-record-item-delivery="${select.dataset.recordItemType}"]`, modal);
+        if (delivery) delivery.value = '待厂家补发';
+      }
+    });
+  });
+
+  $('#recordSaveStatus', modal).addEventListener('click', () => {
+    order.paymentStatus = $('#recordPaymentStatus', modal).value;
+    order.paidAmount = Number($('#recordPaidAmount', modal).value) || 0;
+    order.deliveryStatus = $('#recordDeliveryStatus', modal).value;
+    order.afterSalesStatus = $('#recordAfterStatus', modal).value;
+    order.status = $('#recordStatus', modal).value;
+    $$('[data-record-item-type]', modal).forEach(select => {
+      const item = order.items[Number(select.dataset.recordItemType)];
+      if (!item) return;
+      const nextType = select.value;
+      item.type = nextType;
+      if (nextType === '换新' || nextType === '换货' || nextType === '质量换新' || nextType === '厂家补发') {
+        item.deliveryStatus = '待厂家补发';
+      }
+      normalizeItemStatus(item);
+    });
+    $$('[data-record-item-delivery]', modal).forEach(select => {
+      const item = order.items[Number(select.dataset.recordItemDelivery)];
+      if (item) item.deliveryStatus = select.value;
+    });
+    $$('[data-record-item-remark]', modal).forEach(input => {
+      const item = order.items[Number(input.dataset.recordItemRemark)];
+      if (item) item.remark = input.value.trim();
+    });
+    recalcOrder(order);
+    normalizeOrderStatus(order);
+    order.updatedAt = Date.now();
+    refreshRecord();
+    toast('状态已保存');
+  });
+
+  $('#recordComplete', modal).addEventListener('click', () => {
+    if (order.status === '完成') {
+      order.status = '待处理';
+      order.deliveryStatus = '部分收货';
+    } else {
+      if (order.afterSalesStatus === '待厂家补发') return toast('还有待厂家补发，不能标记完成');
+      order.paymentStatus = '已付款';
+      order.paidAmount = Number(order.payable != null ? order.payable : order.total) || 0;
+      order.deliveryStatus = '已收货';
+      order.status = '完成';
+      order.paid = true;
+    }
+    recalcOrder(order);
+    normalizeOrderStatus(order);
+    order.updatedAt = Date.now();
+    refreshRecord();
+    toast(order.status === '完成' ? '订单已标记完成' : '订单已改为待处理');
   });
   $('#recordSignature', modal).addEventListener('click', () => {
     openSignatureModal(order.signature, dataUrl => {
@@ -1742,9 +1953,14 @@ function getStatRows() {
     const ratio = total !== 0 ? payable / total : 1;
     (order.items || []).forEach(item => {
       const value = itemValues(item);
-      if (statType !== 'all' && value.type !== (statType === 'sale' ? '收货' : statType === 'return' ? '退货' : '换货')) return;
+      if (statType !== 'all') {
+        const isSale = value.type === '收货';
+        const isReturn = value.type === '退货';
+        const wanted = statType === 'sale' ? isSale : statType === 'return' ? isReturn : !isSale && !isReturn;
+        if (!wanted) return;
+      }
       let amount = value.lineTotal * ratio;
-      if ((value.type === '退货' || value.type === '换货') && !order.paid) amount = 0;
+      if (value.type !== '收货' && !order.paid) amount = 0;
       rows.push({
         name: item.name || '',
         model: item.model || '',
@@ -1999,13 +2215,29 @@ function bindEvents() {
     }
   });
   $('#sheetItems').addEventListener('change', event => {
-    const select = event.target.closest('[data-type]');
-    if (!select) return;
-    const info = sheet.qty[select.dataset.type];
-    if (info) {
-      info.type = select.value;
-      saveSheetState();
-      renderSheet();
+    const typeSelect = event.target.closest('[data-type]');
+    if (typeSelect) {
+      const info = sheet.qty[typeSelect.dataset.type];
+      if (info) {
+        info.type = typeSelect.value;
+        if (info.type === '换新' || info.type === '换货' || info.type === '质量换新' || info.type === '厂家补发') {
+          info.deliveryStatus = '待厂家补发';
+        } else if (!info.deliveryStatus) {
+          info.deliveryStatus = '已收';
+        }
+        saveSheetState();
+        renderSheet();
+      }
+      return;
+    }
+    const deliverySelect = event.target.closest('[data-delivery]');
+    if (deliverySelect) {
+      const info = sheet.qty[deliverySelect.dataset.delivery];
+      if (info) {
+        info.deliveryStatus = deliverySelect.value;
+        saveSheetState();
+        renderSheet();
+      }
     }
   });
 
