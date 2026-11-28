@@ -986,7 +986,7 @@ function renderSheet() {
   const items = sheetItems();
   $('#sheetItems').innerHTML = items.length
     ? items.map(item => {
-      const hasBig = sheet.status === '完成' && useBigDeliveryStamp(item);
+      const hasBig = useBigDeliveryStamp(item);
       return `
       <div class="sheet-item ${hasBig ? 'has-center-stamp' : ''}" data-line="${item.id}" data-pid="${item.productId}">
         ${hasBig ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
@@ -1052,7 +1052,6 @@ function saveSheet() {
     paymentStatus: previous.paymentStatus,
     deliveryStatus: previous.deliveryStatus,
     afterSalesStatus: previous.afterSalesStatus,
-    status: sheet.status || previous.status,
     paid: previous.paid
   } : {};
   const order = Object.assign(currentOrder(), preserved, {
@@ -1065,6 +1064,9 @@ function saveSheet() {
     updatedAt: Date.now()
   });
   recalcOrder(order);
+  const allBigStamp = order.items.length > 0 && order.items.every(row => useBigDeliveryStamp(row));
+  order.status = allBigStamp ? '完成' : '待处理';
+  order.deliveryStatus = allBigStamp ? '已收货' : '部分收货';
   const allPaid = order.items.length > 0 && order.items.every(row => row.paymentStatus === '付款');
   const anyPaid = order.items.some(row => row.paymentStatus === '付款');
   order.paymentStatus = allPaid ? '已付款' : (anyPaid ? '部分付款' : '未付款');
@@ -2138,15 +2140,8 @@ function openRecord(orderId) {
   $('#recordComplete', modal).addEventListener('click', () => {
     if (order.status === '完成') {
       order.status = '待处理';
-      order.deliveryStatus = '部分收货';
-      (order.items || []).forEach(row => { row.paymentStatus = '未付款'; });
     } else {
-      if (order.afterSalesStatus === '待厂家补发') return toast('还有待厂家补发，不能标记完成');
-      (order.items || []).forEach(row => { row.paymentStatus = '付款'; });
-      order.paymentStatus = '已付款';
-      order.deliveryStatus = '已收货';
       order.status = '完成';
-      order.paid = true;
     }
     recalcOrder(order);
     normalizeOrderStatus(order);
