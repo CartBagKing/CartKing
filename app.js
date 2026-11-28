@@ -205,7 +205,8 @@ function itemTagsHtml(item) {
 }
 
 function stampColor(value) {
-  return value === '确认' || value === '交付' ? '#ea580c' : '#7c6bb8';
+  if (value === '确认' || value === '交付' || value === '完成') return '#d92d20';
+  return '#7c6bb8';
 }
 
 function itemStampLabels(item) {
@@ -224,12 +225,18 @@ function useBigDeliveryStamp(item) {
 }
 
 function stampHtml(value, big = false) {
-  return `<span class="quest-stamp ${big ? 'big' : ''}" style="--wax:${stampColor(value)}">${esc(value)}</span>`;
+  return `<span class="quest-stamp ${big ? 'big' : ''}" style="color:${stampColor(value)}">${esc(value)}</span>`;
 }
 
-function itemStampHtml(item) {
+function itemSmallStampHtml(item, includeConfirm = false) {
+  const labels = itemStampLabels(item).slice();
+  if (includeConfirm && item.type === '确认' && !labels.includes('确认')) labels.unshift('确认');
+  return labels.map(value => stampHtml(value)).join('');
+}
+
+function itemStampHtml(item, includeConfirm = false) {
   if (useBigDeliveryStamp(item)) return stampHtml('交付', true);
-  return itemStampLabels(item).map(value => stampHtml(value)).join('');
+  return itemSmallStampHtml(item, includeConfirm);
 }
 
 function buildPendingLines(order) {
@@ -842,7 +849,9 @@ function renderSheet() {
         ${sheet.status === '完成' && useBigDeliveryStamp(item) ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
         <div class="si-head">
           <span class="si-name">${esc(item.name)}</span>
-          <span class="si-badges">${itemTagsHtml(item)}${sheet.status === '完成' && !useBigDeliveryStamp(item) ? itemStampHtml(item) : ''}</span>
+          <span class="si-badges">${sheet.status === '完成'
+            ? itemSmallStampHtml(item, true)
+            : (item.type === '确认' ? stampHtml('确认') : '')}</span>
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
@@ -1049,66 +1058,37 @@ function wrapText(ctx, text, maxWidth) {
   return result;
 }
 
-function waxRectPath(ctx, x, y, width, height, radius) {
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + width - radius, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-  ctx.lineTo(x + width, y + height - radius);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-  ctx.lineTo(x + radius, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
-  ctx.closePath();
-}
-
 function drawCanvasStamp(ctx, text, x, y, big = false) {
   const color = stampColor(text);
-  const width = big ? 132 : (text.length >= 3 ? 92 : 64);
-  const height = big ? 68 : 42;
-  const fontSize = big ? 31 : 19;
+  const width = big ? 180 : (text.length >= 3 ? 92 : 64);
+  const height = big ? 92 : 42;
+  const fontSize = big ? 42 : 19;
   ctx.save();
   ctx.translate(x + width / 2, y - height / 2 + 8);
   ctx.rotate(-0.12);
-
-  ctx.shadowColor = 'rgba(0,0,0,.25)';
-  ctx.shadowBlur = big ? 6 : 4;
-  ctx.shadowOffsetY = big ? 3 : 2;
+  ctx.globalAlpha = big ? 0.34 : 0.92;
+  ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  waxRectPath(ctx, -width / 2, -height / 2, width, height, big ? 14 : 9);
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(-width / 2 + 8, height / 2 - 1, big ? 8 : 5, 0, Math.PI * 2);
-  ctx.arc(width / 2 - 10, height / 2 + 1, big ? 7 : 4, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.shadowColor = 'transparent';
-  const highlight = ctx.createRadialGradient(-width / 4, -height / 3, 2, -width / 4, -height / 3, width * .75);
-  highlight.addColorStop(0, 'rgba(255,255,255,.42)');
-  highlight.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = highlight;
-  waxRectPath(ctx, -width / 2, -height / 2, width, height, big ? 14 : 9);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255,255,255,.55)';
-  ctx.lineWidth = big ? 2 : 1;
-  waxRectPath(ctx, -width / 2 + 6, -height / 2 + 6, width - 12, height - 12, big ? 10 : 6);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(0,0,0,.16)';
-  ctx.lineWidth = 1;
-  waxRectPath(ctx, -width / 2 + 10, -height / 2 + 10, width - 20, height - 20, big ? 8 : 5);
-  ctx.stroke();
-
+  ctx.lineWidth = big ? 4 : 2;
+  ctx.strokeRect(-width / 2, -height / 2, width, height);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-width / 2 + 7, -height / 2 + 7, width - 14, height - 14);
+  const corner = big ? 16 : 8;
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => {
+    const cx = sx * (width / 2 - 4);
+    const cy = sy * (height / 2 - 4);
+    ctx.beginPath();
+    ctx.moveTo(cx - corner * sx, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy - corner * sy);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, big ? 4 : 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
   ctx.font = `900 ${fontSize}px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff7ed';
-  ctx.shadowColor = 'rgba(0,0,0,.28)';
-  ctx.shadowBlur = 1;
-  ctx.shadowOffsetY = 1;
   ctx.fillText(text, 0, big ? 2 : 1);
   ctx.restore();
 }
@@ -1199,8 +1179,10 @@ async function drawSheetCanvas(order) {
       y += block.size * 1.2;
       ctx.fillText(line, padding, y);
       if (lineIndex === 0 && block.stamps) {
-        const stampsWidth = block.stamps.big ? 132 : block.stamps.labels.reduce((sum, label) => sum + (label.length >= 3 ? 92 : 64) + 10, 0);
-        const stampX = Math.max(padding + 160, Math.min(width - padding - stampsWidth, padding + ctx.measureText(line).width + 24));
+        const stampsWidth = block.stamps.big ? 180 : block.stamps.labels.reduce((sum, label) => sum + (label.length >= 3 ? 92 : 64) + 10, 0);
+        const stampX = block.stamps.big
+          ? Math.max(padding, Math.min(width - padding - stampsWidth, padding + ctx.measureText(line).width / 2 - stampsWidth / 2))
+          : Math.max(padding + 160, Math.min(width - padding - stampsWidth, padding + ctx.measureText(line).width + 24));
         drawCanvasStamps(ctx, block.stamps.labels, stampX, y, block.stamps.big);
       }
     });
@@ -1913,7 +1895,7 @@ function openRecord(orderId) {
       return `
       <div class="detail-line detail-stamp-item">
         <div class="detail-stamp-center">${itemStampHtml(item)}</div>
-        <div class="item-title"><span>${esc(item.name)}</span></div>
+        <div class="item-title"><span>${esc(item.name)}</span><span class="si-badges">${itemTagsHtml(item)}</span></div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="detail-row"><span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span></div>
         ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
