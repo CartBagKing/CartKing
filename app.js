@@ -985,19 +985,23 @@ function renderSheet() {
 
   const items = sheetItems();
   $('#sheetItems').innerHTML = items.length
-    ? items.map(item => `
-      <div class="sheet-item ${sheet.status === '完成' && useBigDeliveryStamp(item) ? 'has-center-stamp' : ''}" data-line="${item.id}" data-pid="${item.productId}">
-        ${sheet.status === '完成' && useBigDeliveryStamp(item) ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
+    ? items.map(item => {
+      const hasBig = sheet.status === '完成' && useBigDeliveryStamp(item);
+      return `
+      <div class="sheet-item ${hasBig ? 'has-center-stamp' : ''}" data-line="${item.id}" data-pid="${item.productId}">
+        ${hasBig ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
         <div class="si-head">
           <span class="si-name">${esc(item.name)}</span>
-          <span class="si-badges">${itemSmallStampHtml(item, true)}</span>
+          ${hasBig ? '' : `<span class="si-badges">${itemSmallStampHtml(item, true)}</span>`}
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
           <span class="si-qty-control"><input type="number" class="line-qty" data-line-qty="${item.id}" min="1" step="1" value="${item.qty}">${esc(item.unit)} × 原价 ¥${money(item.originalPrice)}</span>
-          <span class="si-price-stack"><span class="discount-price">折后 ¥${money(item.price)}</span><strong class="line-total">¥${money(item.lineTotal)}</strong></span>
+          <span class="si-price-stack">
+            ${item.savings > 0 ? `<span class="discount-price">优惠 ¥${money(item.savings)}</span><span class="discount-price">折后 ¥${money(item.price)}</span>` : ''}
+            <strong class="line-total">¥${money(item.lineTotal)}</strong>
+          </span>
         </div>
-        <div class="si-saving">${item.savings > 0 ? `优惠 ¥${money(item.savings)}` : '无折扣'}</div>
         <div class="si-edit">
           <label><span>类型</span>
             <select data-type="${item.id}">
@@ -1020,7 +1024,8 @@ function renderSheet() {
             <button type="button" class="mini-btn" data-remove-line="${item.id}">删除</button>
           </div>
         </div>
-      </div>`).join('')
+      </div>`;
+    }).join('')
     : '<div class="empty">在主界面把产品数量加大于 0，这里会自动生成清单</div>';
   updateSheetTotals();
 }
@@ -1033,6 +1038,9 @@ function updateSheetTotals() {
   $('#sheetSaving').textContent = '¥' + money(order.savingsTotal);
   $('#sheetTotal').textContent = '¥' + money(order.payable);
   $('#sheetPaid').textContent = '¥' + money(order.paidAmount);
+  const refund = Math.round(((Number(order.paidAmount) || 0) - (Number(order.payable) || 0)) * 100) / 100;
+  $('#sheetRefund').textContent = '¥' + money(refund);
+  $('#sheetRefundRow').hidden = !(refund > 0);
 }
 
 function saveSheet() {
