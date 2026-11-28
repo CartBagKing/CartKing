@@ -6,7 +6,8 @@ const OLD_KEY = 'jxc_kai_dan_v1';
 const IMG_DB = 'jxc_images_v1';
 const ITEM_TYPES = ['确认', '退货', '换新', '换货'];
 const ITEM_DELIVERY_STATUSES = ['交付', '未到货', '待发'];
-const STAMP_ORDER = ['交付', '未到货', '待发', '退货', '换货', '换新'];
+const STAMP_ORDER = ['交付', '未到货', '待发', '退货', '换货', '换新', '付款', '未付款'];
+const ITEM_PAYMENT_STATUSES = ['付款', '未付款'];
 const PAYMENT_STATUSES = ['未付款', '部分付款', '已付款'];
 const DELIVERY_STATUSES = ['未发货', '部分收货', '已收货'];
 const AFTER_SALES_STATUSES = ['正常', '待换货', '待厂家补发', '已补发'];
@@ -166,9 +167,7 @@ function normalizeOrderStatus(order) {
   if (!ORDER_STATUSES.includes(order.status)) order.status = order.paid ? '完成' : '待处理';
   const payable = Number(order.payable != null ? order.payable : order.total) || 0;
   const paidAmount = Number(order.paidAmount);
-  order.paidAmount = isFinite(paidAmount) && paidAmount >= 0
-    ? Math.min(payable, Math.round(paidAmount * 100) / 100)
-    : (order.paymentStatus === '已付款' ? payable : 0);
+  order.paidAmount = isFinite(paidAmount) ? Math.round(paidAmount * 100) / 100 : 0;
   order.paid = order.paymentStatus === '已付款' || (payable > 0 && order.paidAmount >= payable);
   if (order.paid && order.paymentStatus === '未付款') order.paymentStatus = '已付款';
   return order;
@@ -178,6 +177,7 @@ function normalizeItemStatus(item) {
   item.type = mapLegacyType(item.type || '确认');
   item.deliveryStatus = mapLegacyDelivery(item.type, item.deliveryStatus);
   item.remark = item.remark || '';
+  if (!ITEM_PAYMENT_STATUSES.includes(item.paymentStatus)) item.paymentStatus = '未付款';
   return item;
 }
 
@@ -203,6 +203,21 @@ function itemTagsHtml(item) {
   return itemVisibleTags(item).map(value => statusTag('', value)).join('');
 }
 
+function payToggleHtml(value) {
+  const paid = value === '付款';
+  return `<div class="pay-toggle ${paid ? 'is-paid' : ''}">
+    <button type="button" class="pay-option ${paid ? 'active' : ''}" data-pay="付款">付款</button>
+    <button type="button" class="pay-option ${paid ? '' : 'active'}" data-pay="未付款">未付款</button>
+  </div>`;
+}
+
+function updatePayToggle(field, value) {
+  const paid = value === '付款';
+  const toggle = $('.pay-toggle', field);
+  if (toggle) toggle.classList.toggle('is-paid', paid);
+  $$('.pay-option', field).forEach(btn => btn.classList.toggle('active', btn.dataset.pay === value));
+}
+
 function stampColor(value) {
   if (value === '确认' || value === '交付' || value === '完成') return '#d92d20';
   return '#7c6bb8';
@@ -216,11 +231,12 @@ function itemStampLabels(item) {
   if (item.type === '退货') values.push('退货');
   if (item.type === '换货') values.push('换货');
   if (item.type === '换新') values.push('换新');
+  if (ITEM_PAYMENT_STATUSES.includes(item.paymentStatus)) values.push(item.paymentStatus);
   return values.sort((a, b) => STAMP_ORDER.indexOf(a) - STAMP_ORDER.indexOf(b));
 }
 
 function useBigDeliveryStamp(item) {
-  return item.type === '确认' && item.deliveryStatus === '交付';
+  return item.type === '确认' && item.deliveryStatus === '交付' && item.paymentStatus === '付款';
 }
 
 function stampHtml(value, big = false) {
@@ -234,7 +250,13 @@ function itemSmallStampHtml(item, includeConfirm = false) {
 }
 
 function itemStampHtml(item, includeConfirm = false) {
-  if (useBigDeliveryStamp(item)) return stampHtml('交付', true);
+  if (useBigDeliveryStamp(item)) {
+    const extra = itemStampLabels(item)
+      .filter(value => value !== '交付')
+      .map(value => stampHtml(value))
+      .join('');
+    return stampHtml('交付', true) + extra;
+  }
   return itemSmallStampHtml(item, includeConfirm);
 }
 
@@ -257,12 +279,14 @@ function itemValues(item) {
   const original = Number(item.originalPrice != null ? item.originalPrice : price) || 0;
   const type = mapLegacyType(item.type || '确认');
   const factor = typeFactor(type);
+  const paymentStatus = ITEM_PAYMENT_STATUSES.includes(item.paymentStatus) ? item.paymentStatus : '未付款';
   return {
     qty,
     price,
     original,
     type,
     factor,
+    paymentStatus,
     lineTotal: Math.round(price * qty * factor * 100) / 100,
     originalTotal: original * qty,
     savings: Math.max(0, Math.round((original - price) * qty * 100) / 100)
@@ -276,6 +300,7 @@ function recalcOrder(order) {
   order.total = Math.round(values.reduce((sum, value) => sum + value.lineTotal, 0) * 100) / 100;
   order.discountAmount = Number(order.discountAmount) || 0;
   order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
+  order.paidAmount = Math.round(values.reduce((sum, value) => sum + (value.paymentStatus === '付款' ? value.lineTotal : 0), 0) * 100) / 100;
   return order;
 }
 
@@ -314,7 +339,11 @@ function normalizeData(parsed) {
   orders.forEach(order => {
     order.paid = !!order.paid;
     order.signature = order.signature || '';
+    const legacyPaid = order.paid || order.paymentStatus === '已付款';
     (order.items || []).forEach(item => {
+      if (!ITEM_PAYMENT_STATUSES.includes(item.paymentStatus)) {
+        item.paymentStatus = legacyPaid ? '付款' : '未付款';
+      }
       normalizeItemStatus(item);
       item.originalPrice = item.originalPrice != null ? item.originalPrice : Number(item.price) || 0;
       item.lineTotal = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * typeFactor(item.type) * 100) / 100;
@@ -423,6 +452,7 @@ function setQty(productId, qty) {
       qty: value,
       type: mapLegacyType(old.type || '确认'),
       deliveryStatus: mapLegacyDelivery(mapLegacyType(old.type || '确认'), old.deliveryStatus || '待发'),
+      paymentStatus: ITEM_PAYMENT_STATUSES.includes(old.paymentStatus) ? old.paymentStatus : '未付款',
       remark: old.remark || ''
     };
   }
@@ -453,6 +483,7 @@ function sheetItems() {
         type,
         factor,
         deliveryStatus: mapLegacyDelivery(type, info.deliveryStatus || '待发'),
+        paymentStatus: ITEM_PAYMENT_STATUSES.includes(info.paymentStatus) ? info.paymentStatus : '未付款',
         remark: info.remark || '',
         lineTotal: Math.round(price * qty * factor * 100) / 100,
         originalTotal: originalPrice * qty,
@@ -848,9 +879,7 @@ function renderSheet() {
         ${sheet.status === '完成' && useBigDeliveryStamp(item) ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
         <div class="si-head">
           <span class="si-name">${esc(item.name)}</span>
-          <span class="si-badges">${sheet.status === '完成'
-            ? itemSmallStampHtml(item, true)
-            : (item.type === '确认' ? stampHtml('确认') : '')}</span>
+          <span class="si-badges">${itemSmallStampHtml(item, true)}</span>
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
@@ -869,6 +898,9 @@ function renderSheet() {
               ${ITEM_DELIVERY_STATUSES.map(status => `<option value="${status}" ${item.deliveryStatus === status ? 'selected' : ''}>${status}</option>`).join('')}
             </select>
           </label>
+          <div class="pay-field" data-pay-toggle="${item.productId}"><span>付款</span>
+            ${payToggleHtml(item.paymentStatus)}
+          </div>
           <label class="grow"><span>备注</span>
             <input type="text" data-remark="${item.productId}" value="${esc(item.remark)}" placeholder="例如：换成种植剪 / 待发">
           </label>
@@ -910,6 +942,9 @@ function saveSheet() {
     updatedAt: Date.now()
   });
   recalcOrder(order);
+  const allPaid = order.items.length > 0 && order.items.every(row => row.paymentStatus === '付款');
+  const anyPaid = order.items.some(row => row.paymentStatus === '付款');
+  order.paymentStatus = allPaid ? '已付款' : (anyPaid ? '部分付款' : '未付款');
   normalizeOrderStatus(order);
   if (existingIndex >= 0) db.orders[existingIndex] = order;
   else db.orders.push(order);
@@ -937,7 +972,7 @@ function buildSheetText(order) {
     lines.push(`${index + 1}. ${item.name}`);
     lines.push(`   型号：${item.model || '—'}  规格：${item.spec || '—'}`);
     lines.push(`   数量：${item.qty}${item.unit || ''}  原价：¥${money(item.originalPrice)}  折后：¥${money(item.price)}  金额：¥${money(item.lineTotal)}  优惠：¥${money(item.savings)}`);
-    lines.push(`   类型：${mapLegacyType(item.type)}  状态：${mapLegacyDelivery(mapLegacyType(item.type), item.deliveryStatus)}`);
+    lines.push(`   类型：${mapLegacyType(item.type)}  状态：${mapLegacyDelivery(mapLegacyType(item.type), item.deliveryStatus)}  付款：${item.paymentStatus === '付款' ? '付款' : '未付款'}`);
     if (item.remark) lines.push('   备注：' + item.remark);
   });
   const pendingLines = buildPendingLines(order);
@@ -1140,7 +1175,7 @@ async function drawSheetCanvas(order) {
     });
     push(`型号：${normalizedItem.model || '—'}    规格：${normalizedItem.spec || '—'}`, 22, false, '#555');
     push(`数量：${normalizedItem.qty}${normalizedItem.unit || ''}    原价：¥${money(normalizedItem.originalPrice)}    折后：¥${money(normalizedItem.price)}    优惠：¥${money(normalizedItem.savings)}`, 24);
-    push(`金额：¥${money(normalizedItem.lineTotal)}    类型：${normalizedItem.type}    状态：${normalizedItem.deliveryStatus}`, 24);
+    push(`金额：¥${money(normalizedItem.lineTotal)}    类型：${normalizedItem.type}    状态：${normalizedItem.deliveryStatus}    付款：${normalizedItem.paymentStatus}`, 24);
     if (normalizedItem.remark) push(`备注：${normalizedItem.remark}`, 22, false, '#555');
     push('·', 16, false, '#ccc', 2);
   });
@@ -1500,6 +1535,7 @@ let filterBoardId = '';
 let filterSubId = '';
 let filterLeafId = '';
 let statType = 'all';
+let statBoardId = '';
 let statYear = '';
 let statMonth = '';
 let statDay = '';
@@ -1859,7 +1895,7 @@ function renderRecords() {
         <div class="item-head">
           <div>
             <div class="item-title">${esc(order.no)}</div>
-            <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品</div>
+            <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品 · ${esc(order.paymentStatus || '未付款')}</div>
           </div>
           <div class="item-right"><div class="price">¥${money(order.payable != null ? order.payable : order.total)}</div><div class="item-sub">已收 ¥${money(order.paidAmount || 0)}</div></div>
         </div>
@@ -1892,6 +1928,7 @@ function loadOrderIntoSheet(order) {
       qty: Number(item.qty) || 1,
       type: item.type,
       deliveryStatus: item.deliveryStatus,
+      paymentStatus: item.paymentStatus,
       remark: item.remark || ''
     };
   });
@@ -1923,13 +1960,16 @@ function openRecord(orderId) {
       return `
       <div class="detail-line detail-stamp-item">
         <div class="detail-stamp-center">${itemStampHtml(item)}</div>
-        <div class="item-title"><span>${esc(item.name)}</span><span class="si-badges">${itemTagsHtml(item)}</span></div>
+        <div class="item-title"><span>${esc(item.name)}</span></div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="detail-row"><span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span></div>
         ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
         <div class="si-edit">
           <label><span>类型</span><select data-record-item-type="${index}">${ITEM_TYPES.map(type => `<option value="${type}" ${item.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>
           <label><span>状态</span><select data-record-item-delivery="${index}">${ITEM_DELIVERY_STATUSES.map(status => `<option value="${status}" ${item.deliveryStatus === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label>
+          <div class="pay-field" data-record-pay="${index}"><span>付款</span>
+            ${payToggleHtml(item.paymentStatus)}
+          </div>
           <label class="grow"><span>备注</span><input type="text" data-record-item-remark="${index}" value="${esc(item.remark || '')}" placeholder="例如：换成种植剪 / 待发"></label>
         </div>
       </div>`;
@@ -1941,7 +1981,7 @@ function openRecord(orderId) {
     <div class="detail-row"><span>商品优惠</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
     <div class="detail-row"><span>整单优惠</span><span class="save-text">¥${money(order.discountAmount || 0)}</span></div>
     <div class="detail-row"><span>应付金额</span><span class="price">¥${money(order.payable != null ? order.payable : order.total)}</span></div>
-    <div class="detail-row"><span>已收金额</span><span class="price">¥${money(order.paidAmount || 0)}</span></div>
+    <div class="detail-row"><span>已收金额</span><span class="price" data-record-paid-amount>¥${money(order.paidAmount || 0)}</span></div>
     ${order.signature ? `<div class="detail-line"><div class="item-sub">客户 / 收货人签名</div><img class="signature-preview" src="${esc(order.signature)}" alt="签名"></div>` : ''}`,
     `<button class="btn ghost" data-close>关闭</button>
      <button class="btn ghost" id="recordComplete">${order.status === '完成' ? '取消完成' : '标记完成'}</button>
@@ -1953,8 +1993,12 @@ function openRecord(orderId) {
 
   const refreshRecord = () => {
     saveData();
+    const body = $('.modal-body', modal);
+    const scrollTop = body ? body.scrollTop : 0;
     modal.remove();
-    openRecord(order.id);
+    const nextModal = openRecord(order.id);
+    const nextBody = nextModal && $('.modal-body', nextModal);
+    if (nextBody) nextBody.scrollTop = scrollTop;
     renderAll();
   };
 
@@ -1984,8 +2028,12 @@ function openRecord(orderId) {
     saveData();
     renderAll();
     if (reopen) {
+      const body = $('.modal-body', modal);
+      const scrollTop = body ? body.scrollTop : 0;
       modal.remove();
-      openRecord(order.id);
+      const nextModal = openRecord(order.id);
+      const nextBody = nextModal && $('.modal-body', nextModal);
+      if (nextBody) nextBody.scrollTop = scrollTop;
     }
   };
 
@@ -1995,15 +2043,44 @@ function openRecord(orderId) {
   $$('input[data-record-item-remark]', modal).forEach(input => {
     input.addEventListener('change', () => saveItemEdits(false));
   });
+  modal.addEventListener('click', event => {
+    const option = event.target.closest('.pay-option');
+    if (!option) return;
+    const field = option.closest('[data-record-pay]');
+    if (!field) return;
+    const item = order.items[Number(field.dataset.recordPay)];
+    if (!item) return;
+    item.paymentStatus = option.dataset.pay;
+    recalcOrder(order);
+    const allPaid = order.items.length > 0 && order.items.every(row => row.paymentStatus === '付款');
+    const anyPaid = order.items.some(row => row.paymentStatus === '付款');
+    order.paymentStatus = allPaid ? '已付款' : (anyPaid ? '部分付款' : '未付款');
+    order.paid = allPaid || (order.payable > 0 && order.paidAmount >= order.payable);
+    normalizeOrderStatus(order);
+    order.updatedAt = Date.now();
+    if (sheet.id === order.id) {
+      sheet.status = order.status;
+      saveSheetState();
+    }
+    saveData();
+    renderAll();
+    updatePayToggle(field, item.paymentStatus);
+    const row = field.closest('.detail-line');
+    const stampBox = row && $('.detail-stamp-center', row);
+    if (stampBox) stampBox.innerHTML = itemStampHtml(item);
+    const paidAmountEl = $('[data-record-paid-amount]', modal);
+    if (paidAmountEl) paidAmountEl.textContent = '¥' + money(order.paidAmount);
+  });
 
   $('#recordComplete', modal).addEventListener('click', () => {
     if (order.status === '完成') {
       order.status = '待处理';
       order.deliveryStatus = '部分收货';
+      (order.items || []).forEach(row => { row.paymentStatus = '未付款'; });
     } else {
       if (order.afterSalesStatus === '待厂家补发') return toast('还有待厂家补发，不能标记完成');
+      (order.items || []).forEach(row => { row.paymentStatus = '付款'; });
       order.paymentStatus = '已付款';
-      order.paidAmount = Number(order.payable != null ? order.payable : order.total) || 0;
       order.deliveryStatus = '已收货';
       order.status = '完成';
       order.paid = true;
@@ -2041,6 +2118,7 @@ function openRecord(orderId) {
     renderAll();
     toast('清单已删除');
   });
+  return modal;
 }
 
 /* ---------- 统计 ---------- */
@@ -2049,18 +2127,25 @@ function populateStatFilters() {
   const dates = db.orders.map(order => String(order.date || '')).filter(Boolean);
   const years = Array.from(new Set(dates.map(date => date.slice(0, 4)))).sort();
   const months = Array.from(new Set(dates.map(date => date.slice(5, 7)))).sort();
-  const days = Array.from(new Set(dates.map(date => date.slice(8, 10)))).sort();
+  const days = Array.from(new Set(dates.map(date => date.slice(0, 10)))).sort();
   if (statYear && !years.includes(statYear)) statYear = '';
   if (statMonth && !months.includes(statMonth)) statMonth = '';
   if (statDay && !days.includes(statDay)) statDay = '';
+  const boards = db.boards.map(board => ({ value: board.id, label: board.name }));
+  if (statBoardId && !boards.some(board => board.value === statBoardId)) statBoardId = '';
   const fill = (id, options, current, label) => {
     const select = $(id);
-    select.innerHTML = `<option value="">${label}</option>` + options.map(value => `<option value="${value}">${value}</option>`).join('');
+    select.innerHTML = `<option value="">${label}</option>` + options.map(option => {
+      const value = typeof option === 'string' ? option : option.value;
+      const text = typeof option === 'string' ? option : option.label;
+      return `<option value="${esc(value)}">${esc(text)}</option>`;
+    }).join('');
     select.value = current;
   };
+  fill('#statBoard', boards, statBoardId, '全部大板块');
   fill('#statYear', years, statYear, '全部年份');
   fill('#statMonth', months, statMonth, '全部月份');
-  fill('#statDay', days, statDay, '全部日期');
+  fill('#statDay', days, statDay, '全部日期（具体某天）');
   $('#statType').value = statType;
 }
 
@@ -2070,27 +2155,40 @@ function getStatRows() {
     const date = String(order.date || '');
     if (statYear && date.slice(0, 4) !== statYear) return;
     if (statMonth && date.slice(5, 7) !== statMonth) return;
-    if (statDay && date.slice(8, 10) !== statDay) return;
+    if (statDay && date.slice(0, 10) !== statDay) return;
     const total = Number(order.total) || 0;
     const payable = order.payable != null ? Number(order.payable) : total;
     const ratio = total !== 0 ? payable / total : 1;
-    (order.items || []).forEach(item => {
+    (order.items || []).forEach((item, index) => {
       const value = itemValues(item);
+      const product = db.products.find(entry => entry.id === item.productId);
+      const path = product ? findNodePath(product.boardId) : null;
+      const boardId = path ? path.board.id : '';
+      if (statBoardId && boardId !== statBoardId) return;
       if (statType !== 'all') {
-        const isSale = value.type === '确认';
-        const isReturn = value.type === '退货';
-        const wanted = statType === 'sale' ? isSale : statType === 'return' ? isReturn : !isSale && !isReturn;
+        const isDelivered = value.type === '确认' && item.deliveryStatus === '交付' && value.paymentStatus === '付款';
+        const isUnpaid = value.type === '确认' && item.deliveryStatus === '交付' && value.paymentStatus === '未付款';
+        const wanted = statType === 'delivered' ? isDelivered
+          : statType === 'unpaid' ? isUnpaid
+          : statType === 'return' ? value.type === '退货'
+          : statType === 'exchange' ? value.type === '换货'
+          : statType === 'replacement' ? value.type === '换新'
+          : true;
         if (!wanted) return;
       }
-      let amount = value.lineTotal * ratio;
-      if (value.type !== '确认' && !order.paid) amount = 0;
+      const amount = value.lineTotal * ratio;
       rows.push({
+        orderId: order.id,
+        itemIndex: index,
+        customer: (order.customer && order.customer.name) || '未填写客户',
         name: item.name || '',
         model: item.model || '',
         qty: value.qty,
         price: value.price,
         amount: Math.round(amount * 100) / 100,
         type: value.type,
+        deliveryStatus: item.deliveryStatus,
+        paymentStatus: value.paymentStatus,
         date
       });
     });
@@ -2098,38 +2196,77 @@ function getStatRows() {
   return rows;
 }
 
-function aggregateStatRows(rows) {
-  const map = new Map();
-  rows.forEach(row => {
-    const key = `${row.name}|${row.model}|${row.price}|${row.type}`;
-    if (!map.has(key)) {
-      map.set(key, { name: row.name, model: row.model, qty: 0, price: row.price, amount: 0, type: row.type });
-    }
-    const target = map.get(key);
-    target.qty += row.qty;
-    target.amount = Math.round((target.amount + row.amount) * 100) / 100;
+function sumStatAmount(rows, predicate) {
+  return Math.round(rows.filter(predicate).reduce((sum, row) => sum + row.amount, 0) * 100) / 100;
+}
+
+function buildStatChartData(rows) {
+  const definitions = [
+    { key: 'inbound', label: '进货', match: () => true },
+    { key: 'delivered', label: '卖出', match: row => row.type === '确认' && row.deliveryStatus === '交付' && row.paymentStatus === '付款' },
+    { key: 'return', label: '退货', match: row => row.type === '退货' },
+    { key: 'exchange', label: '换货', match: row => row.type === '换货' },
+    { key: 'replacement', label: '换新', match: row => row.type === '换新' }
+  ];
+  const metrics = definitions.map(def => {
+    const matched = rows.filter(def.match);
+    return {
+      key: def.key,
+      label: def.label,
+      qty: Math.round(matched.reduce((sum, row) => sum + Math.abs(row.qty), 0) * 100) / 100,
+      amount: Math.round(matched.reduce((sum, row) => sum + Math.abs(row.amount), 0) * 100) / 100,
+      signedAmount: Math.round(matched.reduce((sum, row) => sum + row.amount, 0) * 100) / 100
+    };
   });
-  return Array.from(map.values());
+  const totalQty = metrics[0].qty;
+  const totalAmount = metrics[0].amount;
+  metrics.forEach(metric => {
+    metric.qtyPct = totalQty ? Math.round(metric.qty / totalQty * 1000) / 10 : 0;
+    metric.amountPct = totalAmount ? Math.round(metric.amount / totalAmount * 1000) / 10 : 0;
+  });
+  return metrics;
+}
+
+function renderStatChart(metrics) {
+  const maxQty = Math.max(1, ...metrics.map(metric => Math.abs(metric.qty)));
+  $('#statChart').innerHTML = `
+    <div class="chart-head"><span>指标</span><span>数量分布</span><span>数量</span><span>数量占比</span><span>金额</span><span>金额占比</span></div>
+    ${metrics.map(metric => `
+      <div class="chart-row">
+        <span>${esc(metric.label)}</span>
+        <span class="chart-track"><span class="chart-fill" style="width:${Math.round(Math.abs(metric.qty) / maxQty * 100)}%"></span></span>
+        <span>${metric.qty}</span>
+        <span>${metric.qtyPct}%</span>
+        <span>¥${money(metric.amount)}</span>
+        <span>${metric.amountPct}%</span>
+      </div>`).join('')}`;
 }
 
 function renderStatsPage() {
   populateStatFilters();
   const rows = getStatRows();
-  const aggregated = aggregateStatRows(rows);
-  const sale = rows.filter(row => row.type === '确认').reduce((sum, row) => sum + row.amount, 0);
-  const returned = rows.filter(row => row.type === '退货').reduce((sum, row) => sum + row.amount, 0);
-  const exchangeQty = rows.filter(row => row.type === '换货').reduce((sum, row) => sum + row.qty, 0);
-  $('#statSaleAmount').textContent = '¥' + money(sale);
+  renderStatChart(buildStatChartData(rows));
+  const delivered = sumStatAmount(rows, row => row.type === '确认' && row.deliveryStatus === '交付' && row.paymentStatus === '付款');
+  const returned = sumStatAmount(rows, row => row.type === '退货');
+  const exchange = sumStatAmount(rows, row => row.type === '换货');
+  const replacement = sumStatAmount(rows, row => row.type === '换新');
+  const paidAmount = sumStatAmount(rows, row => row.paymentStatus === '付款');
+  $('#statDeliveredAmount').textContent = '¥' + money(delivered);
   $('#statReturnAmount').textContent = '¥' + money(Math.abs(returned));
-  $('#statExchangeQty').textContent = exchangeQty;
-  $('#statRowCount').textContent = aggregated.length;
+  $('#statExchangeAmount').textContent = '¥' + money(Math.abs(exchange));
+  $('#statReplacementAmount').textContent = '¥' + money(Math.abs(replacement));
+  $('#statPaidAmount').textContent = '¥' + money(paidAmount);
+  $('#statRowCount').textContent = rows.length;
 
-  $('#statTable').innerHTML = aggregated.length
-    ? `<div class="stat-row stat-head"><span>名称</span><span>型号</span><span>数量</span><span>单价</span><span>总金额</span></div>` +
-      aggregated.map(row => `
-        <div class="stat-row">
+  $('#statTable').innerHTML = rows.length
+    ? `<div class="stat-row stat-head"><span>客户</span><span>名称</span><span>型号</span><span>类型</span><span>付款</span><span>数量</span><span>单价</span><span>总金额</span></div>` +
+      rows.map(row => `
+        <div class="stat-row stat-data-row" data-order="${row.orderId}" data-item="${row.itemIndex}" title="点击查看记录">
+          <span>${esc(row.customer)}</span>
           <span>${esc(row.name)}</span>
           <span>${esc(row.model || '—')}</span>
+          <span>${esc(row.type)}</span>
+          <span>${esc(row.paymentStatus)}</span>
           <span>${row.qty}</span>
           <span>¥${money(row.price)}</span>
           <span class="price">¥${money(row.amount)}</span>
@@ -2137,19 +2274,60 @@ function renderStatsPage() {
     : '<div class="empty">当前筛选条件下没有统计记录</div>';
 }
 
+function buildCustomerSummary(rows) {
+  const map = new Map();
+  rows.forEach(row => {
+    if (!map.has(row.customer)) {
+      map.set(row.customer, { customer: row.customer, delivered: 0, returned: 0, exchange: 0, replacement: 0, paid: 0, count: 0 });
+    }
+    const summary = map.get(row.customer);
+    if (row.type === '确认' && row.deliveryStatus === '交付' && row.paymentStatus === '付款') summary.delivered += row.amount;
+    if (row.type === '退货') summary.returned += Math.abs(row.amount);
+    if (row.type === '换货') summary.exchange += Math.abs(row.amount);
+    if (row.type === '换新') summary.replacement += Math.abs(row.amount);
+    if (row.paymentStatus === '付款') summary.paid += row.amount;
+    summary.count += 1;
+  });
+  return Array.from(map.values()).map(summary => ({
+    '客户': summary.customer,
+    '交付金额': Number(summary.delivered.toFixed(2)),
+    '退货金额': Number(summary.returned.toFixed(2)),
+    '换货金额': Number(summary.exchange.toFixed(2)),
+    '换新金额': Number(summary.replacement.toFixed(2)),
+    '已收金额': Number(summary.paid.toFixed(2)),
+    '记录条数': summary.count
+  }));
+}
+
 function exportStatsExcel() {
-  const rows = aggregateStatRows(getStatRows()).map(row => ({
+  const rows = getStatRows();
+  if (!rows.length) return toast('没有可导出的统计记录');
+  if (!window.XLSX) return toast('Excel 组件未加载');
+  const detailRows = rows.map(row => ({
+    '客户': row.customer,
     '名称': row.name,
     '型号': row.model,
+    '类型': row.type,
+    '付款': row.paymentStatus,
     '数量': row.qty,
     '单价': Number(row.price),
     '总金额': Number(row.amount)
   }));
-  if (!rows.length) return toast('没有可导出的统计记录');
-  if (!window.XLSX) return toast('Excel 组件未加载');
-  const sheet = XLSX.utils.json_to_sheet(rows, { header: ['名称', '型号', '数量', '单价', '总金额'] });
+  const detailHeader = ['客户', '名称', '型号', '类型', '付款', '数量', '单价', '总金额'];
+  const customerRows = buildCustomerSummary(rows);
+  const customerHeader = ['客户', '交付金额', '退货金额', '换货金额', '换新金额', '已收金额', '记录条数'];
+  const chartRows = buildStatChartData(rows).map(metric => ({
+    '指标': metric.label,
+    '数量': metric.qty,
+    '数量占比': metric.qtyPct + '%',
+    '金额': metric.amount,
+    '金额占比': metric.amountPct + '%'
+  }));
+  const chartHeader = ['指标', '数量', '数量占比', '金额', '金额占比'];
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, '统计');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(chartRows, { header: chartHeader }), '图表数据');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(detailRows, { header: detailHeader }), '统计明细');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(customerRows, { header: customerHeader }), '客户汇总');
   const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
   const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const link = document.createElement('a');
@@ -2328,6 +2506,24 @@ function bindEvents() {
     });
   });
 
+  $('#sheetItems').addEventListener('click', event => {
+    const option = event.target.closest('.pay-option');
+    if (!option) return;
+    const field = option.closest('[data-pay-toggle]');
+    if (!field) return;
+    const info = sheet.qty[field.dataset.payToggle];
+    if (!info) return;
+    info.paymentStatus = option.dataset.pay;
+    saveSheetState();
+    updatePayToggle(field, info.paymentStatus);
+    const row = field.closest('.sheet-item');
+    const badges = row && $('.si-badges', row);
+    const center = row && $('.sheet-stamp-center', row);
+    const item = sheetItems().find(rowItem => rowItem.productId === field.dataset.payToggle);
+    if (badges && item) badges.innerHTML = itemSmallStampHtml(item, true);
+    if (center && item) center.innerHTML = itemStampHtml(item);
+    updateSheetTotals();
+  });
   $('#sheetItems').addEventListener('input', event => {
     const input = event.target.closest('[data-remark]');
     if (!input) return;
@@ -2487,11 +2683,16 @@ function bindEvents() {
 
   $('#recordSearch').addEventListener('input', renderRecords);
 
+  $('#statBoard').addEventListener('change', event => { statBoardId = event.target.value; renderStatsPage(); });
   $('#statType').addEventListener('change', event => { statType = event.target.value; renderStatsPage(); });
   $('#statYear').addEventListener('change', event => { statYear = event.target.value; renderStatsPage(); });
   $('#statMonth').addEventListener('change', event => { statMonth = event.target.value; renderStatsPage(); });
   $('#statDay').addEventListener('change', event => { statDay = event.target.value; renderStatsPage(); });
   $('#exportStats').addEventListener('click', exportStatsExcel);
+  $('#statTable').addEventListener('click', event => {
+    const row = event.target.closest('[data-order]');
+    if (row) openRecord(row.dataset.order);
+  });
   $('#recordList').addEventListener('click', event => {
     const item = event.target.closest('[data-order]');
     if (item) openRecord(item.dataset.order);

@@ -138,25 +138,34 @@
         <div class="card">
           <h2>统计筛选</h2>
           <div class="filter-row">
+            <label class="field"><span>大板块</span><select id="statBoard"></select></label>
             <label class="field"><span>类型</span>
               <select id="statType">
                 <option value="all">全部</option>
-                <option value="sale">卖出 / 收货</option>
+                <option value="delivered">交付</option>
                 <option value="return">退货</option>
                 <option value="exchange">换货</option>
+                <option value="replacement">换新</option>
+                <option value="unpaid">未付款</option>
               </select>
             </label>
-            <label class="field"><span>年</span><select id="statYear"></select></label>
           </div>
           <div class="filter-row">
+            <label class="field"><span>年</span><select id="statYear"></select></label>
             <label class="field"><span>月</span><select id="statMonth"></select></label>
             <label class="field"><span>日</span><select id="statDay"></select></label>
           </div>
         </div>
+        <div class="card">
+          <div class="card-head"><h2>数据概览</h2></div>
+          <div id="statChart" class="stat-chart"></div>
+        </div>
         <div class="stat-grid">
-          <div class="stat-card"><span>卖出金额</span><strong id="statSaleAmount">¥0.00</strong></div>
+          <div class="stat-card"><span>交付金额</span><strong id="statDeliveredAmount">¥0.00</strong></div>
           <div class="stat-card"><span>退货金额</span><strong id="statReturnAmount">¥0.00</strong></div>
-          <div class="stat-card"><span>换货数量</span><strong id="statExchangeQty">0</strong></div>
+          <div class="stat-card"><span>换货金额</span><strong id="statExchangeAmount">¥0.00</strong></div>
+          <div class="stat-card"><span>换新金额</span><strong id="statReplacementAmount">¥0.00</strong></div>
+          <div class="stat-card"><span>已收金额</span><strong id="statPaidAmount">¥0.00</strong></div>
           <div class="stat-card"><span>记录条数</span><strong id="statRowCount">0</strong></div>
         </div>
         <div class="card">
