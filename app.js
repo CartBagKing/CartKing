@@ -289,6 +289,14 @@ function itemValues(item) {
   };
 }
 
+function calcPaidAmount(items) {
+  return Math.round((items || []).reduce((sum, item) => {
+    if (item.paymentStatus !== '付款') return sum;
+    const value = itemValues(item);
+    return sum + Math.abs(value.price) * value.qty;
+  }, 0) * 100) / 100;
+}
+
 function recalcOrder(order) {
   const values = (order.items || []).map(itemValues);
   order.originalTotal = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.originalTotal : 0), 0) * 100) / 100;
@@ -296,6 +304,7 @@ function recalcOrder(order) {
   order.total = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.lineTotal : 0), 0) * 100) / 100;
   order.discountAmount = Number(order.discountAmount) || 0;
   order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
+  order.paidAmount = calcPaidAmount(order.items);
   return order;
 }
 
@@ -447,8 +456,6 @@ function syncSheetLines(productId) {
   const total = Number((sheet.qty[productId] || {}).qty) || 0;
   const lines = (sheet.lines || []).filter(line => line.productId === productId);
   if (total <= 0) {
-    (sheet.lines || []).filter(line => line.productId === productId)
-      .forEach(line => { sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) - linePaidAmount(line)) * 100) / 100; });
     sheet.lines = (sheet.lines || []).filter(line => line.productId !== productId);
     return;
   }
@@ -468,16 +475,12 @@ function syncSheetLines(productId) {
   const delta = total - existing;
   if (delta === 0) return;
   if (delta > 0) {
-    const before = linePaidAmount(lines[0]);
     lines[0].qty = (Number(lines[0].qty) || 0) + delta;
-    sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) + linePaidAmount(lines[0]) - before) * 100) / 100;
   } else {
     let remaining = -delta;
     for (let i = lines.length - 1; i >= 0 && remaining > 0; i--) {
-      const before = linePaidAmount(lines[i]);
       const take = Math.min(Number(lines[i].qty) || 0, remaining);
       lines[i].qty = (Number(lines[i].qty) || 0) - take;
-      sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) + linePaidAmount(lines[i]) - before) * 100) / 100;
       remaining -= take;
     }
     sheet.lines = (sheet.lines || []).filter(line => line.productId !== productId || (Number(line.qty) || 0) > 0);
@@ -568,13 +571,6 @@ function syncQtyFromLines(productId) {
   else delete sheet.qty[productId];
 }
 
-function linePaidAmount(line, qty) {
-  if (line.paymentStatus !== '付款') return 0;
-  const product = db.products.find(entry => entry.id === line.productId);
-  const unitPrice = product ? Math.round((Number(product.price) || 0) * discountRate(product) * 100) / 100 : 0;
-  return Math.round(unitPrice * (qty != null ? qty : (Number(line.qty) || 0)) * 100) / 100;
-}
-
 function splitSheetLine(id) {
   const line = findSheetLine(id);
   if (!line) return;
@@ -592,7 +588,6 @@ function splitSheetLine(id) {
 function removeSheetLine(id) {
   const line = findSheetLine(id);
   if (!line) return;
-  sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) - linePaidAmount(line)) * 100) / 100;
   sheet.lines = (sheet.lines || []).filter(entry => entry.id !== id);
   syncQtyFromLines(line.productId);
   saveSheetState();
@@ -603,8 +598,6 @@ function updateLineQty(id, qty) {
   const line = findSheetLine(id);
   if (!line) return;
   const nextQty = Math.max(1, Math.floor(Number(qty) || 1));
-  const delta = linePaidAmount(line, nextQty) - linePaidAmount(line);
-  sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) + delta) * 100) / 100;
   line.qty = nextQty;
   syncQtyFromLines(line.productId);
   saveSheetState();
@@ -624,7 +617,7 @@ function currentOrder() {
     discountAmount: Number(sheet.discountAmount) || 0,
     signature: sheet.signature || '',
     paymentStatus: '未付款',
-    paidAmount: Number(sheet.paidAmount) || 0,
+    paidAmount: calcPaidAmount(items),
     deliveryStatus: '未发货',
     afterSalesStatus: '正常',
     status: sheet.status || '待处理',
@@ -2100,14 +2093,7 @@ function openRecord(orderId) {
           <span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span>
         </div>
         ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
-        <div class="si-edit">
-          <label><span>类型</span><select data-record-item-type="${item.id}">${ITEM_TYPES.map(type => `<option value="${type}" ${item.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>
-          <label><span>状态</span><select data-record-item-delivery="${item.id}">${ITEM_DELIVERY_STATUSES.map(status => `<option value="${status}" ${item.deliveryStatus === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label>
-          <div class="pay-field" data-record-pay="${item.id}"><span>付款</span>
-            ${payToggleHtml(item.paymentStatus)}
-          </div>
-          <label class="grow"><span>备注</span><input type="text" data-record-item-remark="${item.id}" value="${esc(item.remark || '')}" placeholder="例如：换成种植剪 / 待发"></label>
-        </div>
+        <div class="item-sub">${esc(item.type)} · ${esc(item.deliveryStatus)} · ${esc(item.paymentStatus)}${item.remark ? ' · ' + esc(item.remark) : ''}</div>
       </div>`;
     }).join('')}
 
@@ -2141,107 +2127,14 @@ function openRecord(orderId) {
     renderAll();
   };
 
-  const findItem = id => (order.items || []).find(item => item.id === id);
-  const saveItemEdits = (reopen = false) => {
-    $$('[data-record-item-type]', modal).forEach(select => {
-      const item = findItem(select.dataset.recordItemType);
-      if (!item) return;
-      item.type = mapLegacyType(select.value);
-      if (item.type !== '确认' && item.deliveryStatus === '交付') item.deliveryStatus = '待发';
-      normalizeItemStatus(item);
-    });
-    $$('[data-record-item-delivery]', modal).forEach(select => {
-      const item = findItem(select.dataset.recordItemDelivery);
-      if (item) item.deliveryStatus = mapLegacyDelivery(item.type, select.value);
-    });
-    $$('[data-record-item-remark]', modal).forEach(input => {
-      const item = findItem(input.dataset.recordItemRemark);
-      if (item) item.remark = input.value.trim();
-    });
-    recalcOrder(order);
-    normalizeOrderStatus(order);
-    order.updatedAt = Date.now();
-    if (sheet.id === order.id) {
-      sheet.status = order.status;
-      saveSheetState();
-    }
-    saveData();
-    renderAll();
-    if (reopen) {
-      const body = $('.modal-body', modal);
-      const scrollTop = body ? body.scrollTop : 0;
-      modal.remove();
-      const nextModal = openRecord(order.id);
-      const nextBody = nextModal && $('.modal-body', nextModal);
-      if (nextBody) nextBody.scrollTop = scrollTop;
-    }
-  };
-
-  $$('select[data-record-item-type], select[data-record-item-delivery]', modal).forEach(select => {
-    select.addEventListener('change', () => saveItemEdits(true));
-  });
-  $$('input[data-record-item-remark]', modal).forEach(input => {
-    input.addEventListener('change', () => saveItemEdits(false));
-  });
-  modal.addEventListener('click', event => {
-    const option = event.target.closest('.pay-option');
-    if (!option) return;
-    const field = option.closest('[data-record-pay]');
-    if (!field) return;
-    const item = findItem(field.dataset.recordPay);
-    if (!item) return;
-    const previous = item.paymentStatus;
-    const next = option.dataset.pay;
-    if (previous === next) return;
-    const value = itemValues(item);
-    const delta = Math.round(Math.abs(value.price) * value.qty * 100) / 100;
-    if (next === '付款') order.paidAmount = Math.round(((Number(order.paidAmount) || 0) + delta) * 100) / 100;
-    else order.paidAmount = Math.max(0, Math.round(((Number(order.paidAmount) || 0) - delta) * 100) / 100);
-    item.paymentStatus = next;
-    recalcOrder(order);
-    const allPaid = order.items.length > 0 && order.items.every(row => row.paymentStatus === '付款');
-    const anyPaid = order.items.some(row => row.paymentStatus === '付款');
-    order.paymentStatus = allPaid ? '已付款' : (anyPaid ? '部分付款' : '未付款');
-    order.paid = allPaid || (order.payable > 0 && order.paidAmount >= order.payable);
-    normalizeOrderStatus(order);
-    order.updatedAt = Date.now();
-    if (sheet.id === order.id) {
-      sheet.status = order.status;
-      saveSheetState();
-    }
-    saveData();
-    renderAll();
-    updatePayToggle(field, item.paymentStatus);
-    const row = field.closest('.detail-line');
-    const stampBox = row && $('.detail-stamp-center', row);
-    if (stampBox) stampBox.innerHTML = itemStampHtml(item);
-    const paidAmountEl = $('[data-record-paid-amount]', modal);
-    if (paidAmountEl) paidAmountEl.textContent = '¥' + money(order.paidAmount);
-    const nextRefund = Math.round(((Number(order.paidAmount) || 0) - (Number(order.payable != null ? order.payable : order.total) || 0)) * 100) / 100;
-    const refundRow = $('.refund-row', modal);
-    const refundEl = $('[data-record-refund]', modal);
-    if (refundEl) refundEl.textContent = '¥' + money(nextRefund);
-    if (refundRow) refundRow.hidden = !(nextRefund > 0);
-  });
-
   $('#recordComplete', modal).addEventListener('click', () => {
     if (order.status === '完成') {
       order.status = '待处理';
       order.deliveryStatus = '部分收货';
-      (order.items || []).forEach(row => {
-        if (row.paymentStatus !== '付款') return;
-        const value = itemValues(row);
-        order.paidAmount = Math.max(0, Math.round(((Number(order.paidAmount) || 0) - Math.round(Math.abs(value.price) * value.qty * 100) / 100) * 100) / 100);
-        row.paymentStatus = '未付款';
-      });
+      (order.items || []).forEach(row => { row.paymentStatus = '未付款'; });
     } else {
       if (order.afterSalesStatus === '待厂家补发') return toast('还有待厂家补发，不能标记完成');
-      (order.items || []).forEach(row => {
-        if (row.paymentStatus === '付款') return;
-        const value = itemValues(row);
-        order.paidAmount = Math.round(((Number(order.paidAmount) || 0) + Math.round(Math.abs(value.price) * value.qty * 100) / 100) * 100) / 100;
-        row.paymentStatus = '付款';
-      });
+      (order.items || []).forEach(row => { row.paymentStatus = '付款'; });
       order.paymentStatus = '已付款';
       order.deliveryStatus = '已收货';
       order.status = '完成';
@@ -2678,14 +2571,8 @@ function bindEvents() {
     if (!field) return;
     const line = findSheetLine(field.dataset.payToggle);
     if (!line) return;
-    const previous = line.paymentStatus;
     const next = option.dataset.pay;
-    if (previous === next) return;
-    const product = db.products.find(entry => entry.id === line.productId);
-    const unitPrice = product ? Math.round((Number(product.price) || 0) * discountRate(product) * 100) / 100 : 0;
-    const delta = Math.round(unitPrice * (Number(line.qty) || 0) * 100) / 100;
-    if (next === '付款') sheet.paidAmount = Math.round(((Number(sheet.paidAmount) || 0) + delta) * 100) / 100;
-    else sheet.paidAmount = Math.max(0, Math.round(((Number(sheet.paidAmount) || 0) - delta) * 100) / 100);
+    if (line.paymentStatus === next) return;
     line.paymentStatus = next;
     saveSheetState();
     updatePayToggle(field, line.paymentStatus);
