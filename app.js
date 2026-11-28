@@ -1595,6 +1595,35 @@ function renderBoardTree() {
         ${renderBoardProducts(board)}
       </div>`;
   }).join('');
+  updateSelectAllButton();
+}
+
+function visibleBoardProductIds() {
+  return $$('#boardTree [data-check]').map(input => input.dataset.check).filter(Boolean);
+}
+
+function updateSelectAllButton() {
+  const button = $('#selectBoardAll');
+  if (!button) return;
+  const ids = visibleBoardProductIds();
+  const allSelected = ids.length > 0 && ids.every(id => checkedProducts.has(id));
+  button.textContent = allSelected ? '取消全选' : '全选当前';
+  button.classList.toggle('primary', allSelected);
+  button.classList.toggle('ghost', !allSelected);
+}
+
+function toggleSelectAllVisible() {
+  const ids = visibleBoardProductIds();
+  if (!ids.length) return toast('当前筛选条件下没有产品');
+  const allSelected = ids.every(id => checkedProducts.has(id));
+  if (allSelected) {
+    ids.forEach(id => checkedProducts.delete(id));
+    toast('已取消全选');
+  } else {
+    ids.forEach(id => checkedProducts.add(id));
+    toast('已全选当前筛选下的 ' + ids.length + ' 个产品');
+  }
+  renderBoardTree();
 }
 
 function openBoardForm(id) {
@@ -2376,6 +2405,7 @@ function bindEvents() {
   $('#downloadTemplate').addEventListener('click', downloadTemplate);
 
   $('#addBoard').addEventListener('click', () => openBoardForm(null));
+  $('#selectBoardAll').addEventListener('click', toggleSelectAllVisible);
   $('#bulkMove').addEventListener('click', openBulkMove);
   $('#boardTree').addEventListener('click', event => {
     const sub = event.target.closest('[data-subboard]');
@@ -2439,6 +2469,7 @@ function bindEvents() {
     if (!check) return;
     if (check.checked) checkedProducts.add(check.dataset.check);
     else checkedProducts.delete(check.dataset.check);
+    updateSelectAllButton();
   });
   initDrag();
 
