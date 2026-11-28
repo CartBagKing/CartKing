@@ -298,7 +298,7 @@ function recalcOrder(order) {
   const values = (order.items || []).map(itemValues);
   order.originalTotal = Math.round(values.reduce((sum, value) => sum + value.originalTotal, 0) * 100) / 100;
   order.savingsTotal = Math.round(values.reduce((sum, value) => sum + value.savings, 0) * 100) / 100;
-  order.total = Math.round(values.reduce((sum, value) => sum + value.lineTotal, 0) * 100) / 100;
+  order.total = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.lineTotal : 0), 0) * 100) / 100;
   order.discountAmount = Number(order.discountAmount) || 0;
   order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
   return order;
