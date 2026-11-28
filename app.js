@@ -4,6 +4,13 @@ const STORE_KEY = 'jxc_kai_dan_v2';
 const SHEET_KEY = 'jxc_sheet_v2';
 const OLD_KEY = 'jxc_kai_dan_v1';
 const IMG_DB = 'jxc_images_v1';
+const ITEM_TYPES = ['确认', '退货', '换新', '换货'];
+const ITEM_DELIVERY_STATUSES = ['交付', '未到货', '待发'];
+const STAMP_ORDER = ['交付', '未到货', '待发', '退货', '换货', '换新'];
+const PAYMENT_STATUSES = ['未付款', '部分付款', '已付款'];
+const DELIVERY_STATUSES = ['未发货', '部分收货', '已收货'];
+const AFTER_SALES_STATUSES = ['正常', '待换货', '待厂家补发', '已补发'];
+const ORDER_STATUSES = ['待处理', '完成'];
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
@@ -130,14 +137,6 @@ function defaultLeafId(subId) {
   const sub = subId ? findSubBoard(subId) : (db.boards[0] && db.boards[0].children[0]);
   return sub && sub.children && sub.children[0] ? sub.children[0].id : '';
 }
-
-const ITEM_TYPES = ['确认', '退货', '换新', '换货'];
-const ITEM_DELIVERY_STATUSES = ['交付', '未到货', '待发'];
-const STAMP_ORDER = ['交付', '未到货', '待发', '退货', '换货', '换新'];
-const PAYMENT_STATUSES = ['未付款', '部分付款', '已付款'];
-const DELIVERY_STATUSES = ['未发货', '部分收货', '已收货'];
-const AFTER_SALES_STATUSES = ['正常', '待换货', '待厂家补发', '已补发'];
-const ORDER_STATUSES = ['待处理', '完成'];
 
 function typeFactor(type) {
   if (type === '退货' || type === '换新' || type === '换货') return -1;
