@@ -296,8 +296,8 @@ function itemValues(item) {
 
 function recalcOrder(order) {
   const values = (order.items || []).map(itemValues);
-  order.originalTotal = Math.round(values.reduce((sum, value) => sum + value.originalTotal, 0) * 100) / 100;
-  order.savingsTotal = Math.round(values.reduce((sum, value) => sum + value.savings, 0) * 100) / 100;
+  order.originalTotal = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.originalTotal : 0), 0) * 100) / 100;
+  order.savingsTotal = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.savings : 0), 0) * 100) / 100;
   order.total = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.lineTotal : 0), 0) * 100) / 100;
   order.discountAmount = Number(order.discountAmount) || 0;
   order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
@@ -2077,14 +2077,18 @@ function openRecord(orderId) {
   normalizeOrderStatus(order);
   const customer = order.customer || {};
   const pendingLines = buildPendingLines(order);
+  const payable = Number(order.payable != null ? order.payable : order.total) || 0;
+  const paidAmount = Number(order.paidAmount) || 0;
+  const refund = Math.round((paidAmount - payable) * 100) / 100;
   order.items.forEach(normalizeItemStatus);
   const modal = openModal('清单 ' + order.no, `
-    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong></div>
-    <div class="detail-row"><span>日期</span><span>${esc(order.date)}</span></div>
-    <div class="detail-row"><span>客户名称</span><span>${esc(customer.name || '—')}</span></div>
-    <div class="detail-row"><span>收货地址</span><span>${esc(customer.address || '—')}</span></div>
-    <div class="detail-row"><span>收货人</span><span>${esc(customer.recipient || '—')}</span></div>
-    <div class="detail-row"><span>联系方式</span><span>${esc(customer.phone || '—')}</span></div>
+    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong><span class="detail-date">${esc(order.date)}</span></div>
+    <div class="detail-grid">
+      <div><span>客户名称</span><strong>${esc(customer.name || '—')}</strong></div>
+      <div><span>收货地址</span><strong>${esc(customer.address || '—')}</strong></div>
+      <div><span>收货人</span><strong>${esc(customer.recipient || '—')}</strong></div>
+      <div><span>联系方式</span><strong>${esc(customer.phone || '—')}</strong></div>
+    </div>
 
     <div class="detail-section-title">明细状态</div>
     ${order.items.map(item => {
@@ -2112,11 +2116,14 @@ function openRecord(orderId) {
 
     ${pendingLines.length ? `<div class="detail-section-title">待办事项</div>${pendingLines.map(line => `<div class="item-sub">${esc(line)}</div>`).join('')}` : ''}
 
-    <div class="detail-row"><span>原价合计</span><span>¥${money(order.originalTotal || 0)}</span></div>
-    <div class="detail-row"><span>商品优惠</span><span class="save-text">¥${money(order.savingsTotal || 0)}</span></div>
-    <div class="detail-row"><span>整单优惠</span><span class="save-text">¥${money(order.discountAmount || 0)}</span></div>
-    <div class="detail-row"><span>应付金额</span><span class="price">¥${money(order.payable != null ? order.payable : order.total)}</span></div>
-    <div class="detail-row"><span>已收金额</span><span class="price" data-record-paid-amount>¥${money(order.paidAmount || 0)}</span></div>
+    <div class="detail-grid detail-totals">
+      <div><span>原价合计</span><strong>¥${money(order.originalTotal || 0)}</strong></div>
+      <div><span>应付金额</span><strong class="price">¥${money(order.payable != null ? order.payable : order.total)}</strong></div>
+      ${(order.savingsTotal || 0) > 0 ? `<div><span>商品优惠</span><strong class="save-text">¥${money(order.savingsTotal)}</strong></div>` : ''}
+      ${(order.discountAmount || 0) > 0 ? `<div><span>整单优惠</span><strong class="save-text">¥${money(order.discountAmount)}</strong></div>` : ''}
+      <div><span>已收金额</span><strong class="price" data-record-paid-amount>¥${money(order.paidAmount || 0)}</strong></div>
+      <div class="refund-row" ${refund > 0 ? '' : 'hidden'}><span>退款</span><strong class="price" data-record-refund>¥${money(refund)}</strong></div>
+    </div>
     ${order.signature ? `<div class="detail-line"><div class="item-sub">客户 / 收货人签名</div><img class="signature-preview" src="${esc(order.signature)}" alt="签名"></div>` : ''}`,
     `<button class="btn ghost" data-close>关闭</button>
      <button class="btn ghost" id="recordComplete">${order.status === '完成' ? '取消完成' : '标记完成'}</button>
@@ -2213,6 +2220,11 @@ function openRecord(orderId) {
     if (stampBox) stampBox.innerHTML = itemStampHtml(item);
     const paidAmountEl = $('[data-record-paid-amount]', modal);
     if (paidAmountEl) paidAmountEl.textContent = '¥' + money(order.paidAmount);
+    const nextRefund = Math.round(((Number(order.paidAmount) || 0) - (Number(order.payable != null ? order.payable : order.total) || 0)) * 100) / 100;
+    const refundRow = $('.refund-row', modal);
+    const refundEl = $('[data-record-refund]', modal);
+    if (refundEl) refundEl.textContent = '¥' + money(nextRefund);
+    if (refundRow) refundRow.hidden = !(nextRefund > 0);
   });
 
   $('#recordComplete', modal).addEventListener('click', () => {
