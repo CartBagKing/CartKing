@@ -93,12 +93,7 @@
       <section class="page" id="tab-board">
         <div class="card filter-bar primary-filter">
           <label><span>大板块</span><select data-filter-board></select></label>
-          <button class="btn ghost filter-toggle" type="button" data-filter-toggle="board">筛选</button>
-        </div>
-        <div class="card filter-panel" data-filter-panel="board" hidden>
-          <div class="filter-tier"><span>二级菜单</span><div class="chip-list" data-tier-chips="sub"></div></div>
-          <div class="filter-tier"><span>三级菜单</span><div class="chip-list" data-tier-chips="leaf"></div></div>
-          <div class="filter-panel-foot"><button class="btn ghost sm" type="button" data-clear-tier-filters>清除二三级筛选</button></div>
+          <input id="boardSearch" type="search" placeholder="搜索名称 / 型号 / 规格" autocomplete="off">
         </div>
         <div class="card toolbar-card">
           <button class="btn ghost" id="addBoard">＋ 大板块</button>
@@ -123,6 +118,10 @@
         <div class="card search-bar">
           <input id="productSearch" type="search" placeholder="搜索名称 / 型号 / 规格" autocomplete="off">
           <button class="btn primary sm" id="addProduct">＋ 新增</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn ghost" id="selectProductsAll">批量选中当前筛选结果</button>
+          <button class="btn danger" id="bulkDeleteProducts">批量删除选中 (0)</button>
         </div>
         <div class="btn-row">
           <button class="btn ghost" id="bulkImport">批量导入产品</button>
@@ -232,6 +231,7 @@
 
   <input id="imageInput" type="file" accept="image/*" hidden>
   <div id="modalRoot"></div>
+  <button id="backToTop" class="back-to-top" type="button" aria-label="返回顶部" hidden>↑</button>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script defer src="./xlsx.full.min.js"></script>
   <script defer src="./app.js"></script>

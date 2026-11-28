@@ -1401,15 +1401,34 @@ async function shareSheetText(order) {
 
 /* ---------- 产品库 ---------- */
 
-function renderProducts() {
+const selectedProductIds = new Set();
+
+function visibleProducts() {
   const keyword = ($('#productSearch').value || '').trim().toLowerCase();
   const sorted = db.products.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  let list;
   if (keyword) {
-    list = sorted.filter(product => productMatchesKeyword(product, keyword) && productInSelectedBoard(product));
-  } else {
-    list = tierFilteredProducts(sorted);
+    return sorted.filter(product => productMatchesKeyword(product, keyword) && productInSelectedBoard(product));
   }
+  return tierFilteredProducts(sorted);
+}
+
+function updateProductBatchBar() {
+  const list = visibleProducts();
+  const selectedCount = list.filter(product => selectedProductIds.has(product.id)).length;
+  const countEl = $('#selectedCount');
+  if (countEl) countEl.textContent = selectedCount;
+  const selectBtn = $('#selectProductsAll');
+  if (selectBtn) {
+    selectBtn.textContent = list.length && list.every(product => selectedProductIds.has(product.id))
+      ? '取消选中当前筛选结果'
+      : '批量选中当前筛选结果';
+  }
+  const deleteBtn = $('#bulkDeleteProducts');
+  if (deleteBtn) deleteBtn.textContent = `批量删除选中 (${selectedCount})`;
+}
+
+function renderProducts() {
+  const list = visibleProducts();
 
   $('#productCount').textContent = db.products.length;
   $('#productList').innerHTML = list.length
@@ -1420,24 +1439,28 @@ function renderProducts() {
         ? [path.board.name, path.sub && path.sub.name, path.leaf && path.leaf.name].filter(Boolean).join(' / ')
         : '未分类';
       return `
-        <div class="list-item" data-pid="${product.id}">
-          <div class="item-head">
-            ${image ? `<img class="lib-thumb" src="${esc(image)}" alt="">` : ''}
-            <div class="grow">
-              <div class="item-title">${esc(product.name)}</div>
-              <div class="item-sub">${esc(category)}</div>
-              <div class="item-sub">型号 ${esc(product.model || '—')} · 规格 ${esc(product.spec || '—')}</div>
+        <div class="list-item lib-item" data-pid="${product.id}">
+          <label class="lib-pick"><input type="checkbox" data-pick="${product.id}" ${selectedProductIds.has(product.id) ? 'checked' : ''} aria-label="选择 ${esc(product.name)}"></label>
+          <div class="lib-body">
+            <div class="item-head">
+              ${image ? `<img class="lib-thumb" src="${esc(image)}" alt="">` : ''}
+              <div class="grow">
+                <div class="item-title">${esc(product.name)}</div>
+                <div class="item-sub">${esc(category)}</div>
+                <div class="item-sub">型号 ${esc(product.model || '—')} · 规格 ${esc(product.spec || '—')}</div>
+              </div>
+              <div class="item-right"><div class="price">¥${money(product.price)}</div></div>
             </div>
-            <div class="item-right"><div class="price">¥${money(product.price)}</div></div>
-          </div>
-          <div class="item-actions">
-            <button data-edit="${product.id}">编辑</button>
-            <button data-img="${product.id}">图片</button>
-            <button data-del="${product.id}">删除</button>
+            <div class="item-actions">
+              <button data-edit="${product.id}">编辑</button>
+              <button data-img="${product.id}">图片</button>
+              <button data-del="${product.id}">删除</button>
+            </div>
           </div>
         </div>`;
     }).join('')
     : '<div class="empty">当前筛选条件下没有产品，点击“新增”或“批量导入产品”</div>';
+  updateProductBatchBar();
 }
 
 function boardOptions(selectedId) {
@@ -1694,22 +1717,25 @@ function boardProductRow(product) {
 }
 
 function renderBoardProducts(board) {
+  const keyword = (($('#boardSearch') || {}).value || '').trim().toLowerCase();
+  const searching = !!keyword;
+  const matches = product => !searching || productMatchesKeyword(product, keyword);
   const activeSubPath = activeSubId ? findNodePath(activeSubId) : null;
-  const ownActiveSub = activeSubPath && activeSubPath.board.id === board.id ? activeSubId : '';
+  const ownActiveSub = !searching && activeSubPath && activeSubPath.board.id === board.id ? activeSubId : '';
   const activeLeafPath = activeLeafId ? findNodePath(activeLeafId) : null;
   const subs = ownActiveSub ? (board.children || []).filter(sub => sub.id === ownActiveSub) : (board.children || []);
   let html = '';
   subs.forEach(sub => {
-    const ownActiveLeaf = activeLeafPath && activeLeafPath.sub && activeLeafPath.sub.id === sub.id ? activeLeafId : '';
+    const ownActiveLeaf = !searching && activeLeafPath && activeLeafPath.sub && activeLeafPath.sub.id === sub.id ? activeLeafId : '';
     const leaves = ownActiveLeaf ? (sub.children || []).filter(leaf => leaf.id === ownActiveLeaf) : (sub.children || []);
     leaves.forEach(leaf => {
-      const list = db.products.filter(product => product.boardId === leaf.id);
+      const list = db.products.filter(product => product.boardId === leaf.id && matches(product));
       if (list.length) html += `<div class="board-product-sub">${esc(sub.name)} / ${esc(leaf.name)}</div>` + list.map(boardProductRow).join('');
     });
-    const legacy = db.products.filter(product => product.boardId === sub.id);
+    const legacy = db.products.filter(product => product.boardId === sub.id && matches(product));
     if (legacy.length) html += `<div class="board-product-sub">${esc(sub.name)} / 未分类</div>` + legacy.map(boardProductRow).join('');
   });
-  return html || '<div class="empty">当前菜单下暂无产品，可把产品拖到上方菜单</div>';
+  return html || `<div class="empty">${searching ? '没有匹配的产品' : '当前菜单下暂无产品，可把产品拖到上方菜单'}</div>`;
 }
 
 function renderBoardTree() {
@@ -2466,7 +2492,22 @@ function renderAll() {
   renderDiscountSettings();
 }
 
+/* ---------- 返回顶部 ---------- */
+
+const BACK_TO_TOP_TABS = ['home', 'sheet', 'board', 'products', 'records'];
+const backToTopActivePage = $('.page.active');
+let currentTab = backToTopActivePage ? backToTopActivePage.id.replace('tab-', '') : 'home';
+
+function updateBackToTop() {
+  const button = $('#backToTop');
+  if (!button) return;
+  const modalRoot = $('#modalRoot');
+  const modalOpen = !!(modalRoot && modalRoot.children.length);
+  button.hidden = modalOpen || !BACK_TO_TOP_TABS.includes(currentTab) || window.scrollY < 300;
+}
+
 function switchTab(tab) {
+  currentTab = tab;
   $$('.tab').forEach(button => button.classList.toggle('active', button.dataset.tab === tab));
   $$('.page').forEach(page => page.classList.remove('active'));
   $('#tab-' + tab).classList.add('active');
@@ -2492,10 +2533,18 @@ function switchTab(tab) {
   };
   if (refresh[tab]) refresh[tab]();
   window.scrollTo(0, 0);
+  updateBackToTop();
 }
 
 function bindEvents() {
   $$('.tab').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
+  window.addEventListener('scroll', updateBackToTop, { passive: true });
+  $('#backToTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  const modalRoot = $('#modalRoot');
+  if (modalRoot && window.MutationObserver) {
+    new MutationObserver(() => updateBackToTop()).observe(modalRoot, { childList: true });
+  }
+  updateBackToTop();
   $$('[data-filter-board]').forEach(select => select.addEventListener('change', event => handleBoardFilter(event.target.value)));
   document.addEventListener('click', event => {
     const toggle = event.target.closest('[data-filter-toggle]');
@@ -2650,6 +2699,14 @@ function bindEvents() {
   $('#shareImage').addEventListener('click', () => shareSheetImage(currentOrder()));
   $('#shareText').addEventListener('click', () => shareSheetText(currentOrder()));
 
+  $('#productList').addEventListener('change', event => {
+    const pick = event.target.closest('[data-pick]');
+    if (!pick) return;
+    if (pick.checked) selectedProductIds.add(pick.dataset.pick);
+    else selectedProductIds.delete(pick.dataset.pick);
+    updateProductBatchBar();
+  });
+
   $('#productList').addEventListener('click', event => {
     const edit = event.target.closest('[data-edit]');
     const image = event.target.closest('[data-img]');
@@ -2662,6 +2719,7 @@ function bindEvents() {
       sheet.qty[product.id] = { qty: 0 };
       syncSheetLines(product.id);
       db.products = db.products.filter(item => item.id !== product.id);
+      selectedProductIds.delete(product.id);
       saveData();
       saveSheetState();
       removeImage(product.id);
@@ -2670,9 +2728,42 @@ function bindEvents() {
     }
   });
 
+  $('#selectProductsAll').addEventListener('click', () => {
+    const list = visibleProducts();
+    if (!list.length) return toast('当前筛选条件下没有产品');
+    const allSelected = list.every(product => selectedProductIds.has(product.id));
+    list.forEach(product => {
+      if (allSelected) selectedProductIds.delete(product.id);
+      else selectedProductIds.add(product.id);
+    });
+    renderProducts();
+    toast(allSelected ? '已取消选中当前筛选结果' : `已选中当前筛选结果 ${list.length} 个产品`);
+  });
+
+  $('#bulkDeleteProducts').addEventListener('click', () => {
+    const products = visibleProducts().filter(product => selectedProductIds.has(product.id));
+    if (!products.length) return toast('请先勾选要删除的产品');
+    if (!confirm(`确定删除选中的 ${products.length} 个产品？已保存的清单不受影响。`)) return;
+    if (!confirm(`再次确认：真的要删除这 ${products.length} 个产品？此操作不可恢复。`)) return;
+    const ids = products.map(product => product.id);
+    const idSet = new Set(ids);
+    ids.forEach(id => {
+      sheet.qty[id] = { qty: 0 };
+      syncSheetLines(id);
+      removeImage(id);
+      selectedProductIds.delete(id);
+    });
+    db.products = db.products.filter(product => !idSet.has(product.id));
+    saveData();
+    saveSheetState();
+    renderAll();
+    toast(`已删除 ${ids.length} 个产品`);
+  });
+
   $('#bulkImport').addEventListener('click', openBulkImport);
   $('#downloadTemplate').addEventListener('click', downloadTemplate);
 
+  $('#boardSearch').addEventListener('input', () => renderBoardTree());
   $('#addBoard').addEventListener('click', () => openBoardForm(null));
   $('#selectBoardAll').addEventListener('click', toggleSelectAllVisible);
   $('#bulkMove').addEventListener('click', openBulkMove);
@@ -2799,6 +2890,7 @@ function bindEvents() {
     if (!confirm('再次确认：真的要清空所有数据吗？')) return;
     db = normalizeData({});
     sheet = blankSheet();
+    selectedProductIds.clear();
     imageCache.clear();
     Object.keys(localStorage).filter(key => key.startsWith('img_')).forEach(key => localStorage.removeItem(key));
     try {
