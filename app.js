@@ -224,7 +224,7 @@ function useBigDeliveryStamp(item) {
 }
 
 function stampHtml(value, big = false) {
-  return `<span class="quest-stamp ${big ? 'big' : ''}" style="color:${stampColor(value)}">${esc(value)}</span>`;
+  return `<span class="quest-stamp ${big ? 'big' : ''}" style="--wax:${stampColor(value)}">${esc(value)}</span>`;
 }
 
 function itemStampHtml(item) {
@@ -838,10 +838,11 @@ function renderSheet() {
   const items = sheetItems();
   $('#sheetItems').innerHTML = items.length
     ? items.map(item => `
-      <div class="sheet-item" data-pid="${item.productId}">
+      <div class="sheet-item ${sheet.status === '完成' && useBigDeliveryStamp(item) ? 'has-center-stamp' : ''}" data-pid="${item.productId}">
+        ${sheet.status === '完成' && useBigDeliveryStamp(item) ? `<div class="sheet-stamp-center">${itemStampHtml(item)}</div>` : ''}
         <div class="si-head">
           <span class="si-name">${esc(item.name)}</span>
-          <span class="si-badges">${itemTagsHtml(item)}${sheet.status === '完成' ? itemStampHtml(item) : ''}</span>
+          <span class="si-badges">${itemTagsHtml(item)}${sheet.status === '完成' && !useBigDeliveryStamp(item) ? itemStampHtml(item) : ''}</span>
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="si-line">
@@ -1048,6 +1049,20 @@ function wrapText(ctx, text, maxWidth) {
   return result;
 }
 
+function waxRectPath(ctx, x, y, width, height, radius) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 function drawCanvasStamp(ctx, text, x, y, big = false) {
   const color = stampColor(text);
   const width = big ? 132 : (text.length >= 3 ? 92 : 64);
@@ -1056,28 +1071,44 @@ function drawCanvasStamp(ctx, text, x, y, big = false) {
   ctx.save();
   ctx.translate(x + width / 2, y - height / 2 + 8);
   ctx.rotate(-0.12);
-  ctx.strokeStyle = color;
+
+  ctx.shadowColor = 'rgba(0,0,0,.25)';
+  ctx.shadowBlur = big ? 6 : 4;
+  ctx.shadowOffsetY = big ? 3 : 2;
   ctx.fillStyle = color;
-  ctx.lineWidth = big ? 3 : 2;
-  ctx.strokeRect(-width / 2, -height / 2, width, height);
+  waxRectPath(ctx, -width / 2, -height / 2, width, height, big ? 14 : 9);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(-width / 2 + 8, height / 2 - 1, big ? 8 : 5, 0, Math.PI * 2);
+  ctx.arc(width / 2 - 10, height / 2 + 1, big ? 7 : 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  const highlight = ctx.createRadialGradient(-width / 4, -height / 3, 2, -width / 4, -height / 3, width * .75);
+  highlight.addColorStop(0, 'rgba(255,255,255,.42)');
+  highlight.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = highlight;
+  waxRectPath(ctx, -width / 2, -height / 2, width, height, big ? 14 : 9);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,.55)';
+  ctx.lineWidth = big ? 2 : 1;
+  waxRectPath(ctx, -width / 2 + 6, -height / 2 + 6, width - 12, height - 12, big ? 10 : 6);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(0,0,0,.16)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(-width / 2 + 6, -height / 2 + 6, width - 12, height - 12);
-  const corner = big ? 12 : 8;
-  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => {
-    const cx = sx * (width / 2 - 3);
-    const cy = sy * (height / 2 - 3);
-    ctx.beginPath();
-    ctx.moveTo(cx - corner * sx, cy);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx, cy - corner * sy);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, big ? 3 : 2, 0, Math.PI * 2);
-    ctx.fill();
-  });
+  waxRectPath(ctx, -width / 2 + 10, -height / 2 + 10, width - 20, height - 20, big ? 8 : 5);
+  ctx.stroke();
+
   ctx.font = `900 ${fontSize}px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff7ed';
+  ctx.shadowColor = 'rgba(0,0,0,.28)';
+  ctx.shadowBlur = 1;
+  ctx.shadowOffsetY = 1;
   ctx.fillText(text, 0, big ? 2 : 1);
   ctx.restore();
 }
@@ -1812,19 +1843,13 @@ function renderRecords() {
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('#recordList').innerHTML = orders.length
     ? orders.map(order => {
-      const pendingFactory = (order.items || []).filter(item => normalizeItemStatus(Object.assign({}, item)).deliveryStatus === '待发').length;
       return `
-      <div class="list-item" data-order="${order.id}">
+      <div class="list-item record-list-item" data-order="${order.id}">
+        <span class="record-stamp-center">${stampHtml(order.status || '待处理', true)}</span>
         <div class="item-head">
           <div>
-            <div class="item-title">${esc(order.no)} ${statusTag('', order.status)}</div>
+            <div class="item-title">${esc(order.no)}</div>
             <div class="item-sub">${esc(order.date)} · ${esc((order.customer && order.customer.name) || '未填写客户')} · ${order.items.length} 种产品</div>
-            <div class="record-status-row">
-              ${statusTag('付款', order.paymentStatus)}
-              ${statusTag('交付', order.deliveryStatus)}
-              ${statusTag('售后', order.afterSalesStatus)}
-              ${pendingFactory ? statusTag('待发', pendingFactory + ' 项') : ''}
-            </div>
           </div>
           <div class="item-right"><div class="price">¥${money(order.payable != null ? order.payable : order.total)}</div><div class="item-sub">已收 ¥${money(order.paidAmount || 0)}</div></div>
         </div>
@@ -1875,7 +1900,7 @@ function openRecord(orderId) {
   const pendingLines = buildPendingLines(order);
   order.items.forEach(normalizeItemStatus);
   const modal = openModal('清单 ' + order.no, `
-    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong>${statusTag('', order.status)}</div>
+    <div class="detail-head"><strong>清单 ${esc(order.no)}</strong></div>
     <div class="detail-row"><span>日期</span><span>${esc(order.date)}</span></div>
     <div class="detail-row"><span>客户名称</span><span>${esc(customer.name || '—')}</span></div>
     <div class="detail-row"><span>收货地址</span><span>${esc(customer.address || '—')}</span></div>
@@ -1886,11 +1911,9 @@ function openRecord(orderId) {
     ${order.items.map((item, index) => {
       const value = itemValues(item);
       return `
-      <div class="detail-line">
-        <div class="item-title">
-          <span>${esc(item.name)}</span>
-          <span class="si-badges">${itemTagsHtml(item)}${itemStampHtml(item)}</span>
-        </div>
+      <div class="detail-line detail-stamp-item">
+        <div class="detail-stamp-center">${itemStampHtml(item)}</div>
+        <div class="item-title"><span>${esc(item.name)}</span></div>
         <div class="item-sub">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
         <div class="detail-row"><span>${value.qty}${esc(item.unit || '')} × 原价 ¥${money(value.original)} <span class="discount-price">折后 ¥${money(value.price)}</span></span><span class="price">¥${money(value.lineTotal)}</span></div>
         ${value.savings > 0 ? `<div class="item-sub">优惠 ¥${money(value.savings)}</div>` : ''}
