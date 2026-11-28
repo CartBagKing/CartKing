@@ -995,8 +995,14 @@ function renderSheet() {
           ${hasBig ? '' : `<span class="si-badges">${itemSmallStampHtml(item, true)}</span>`}
         </div>
         <div class="si-meta">型号 ${esc(item.model || '—')} · 规格 ${esc(item.spec || '—')}</div>
-        <div class="si-line">
+        <div class="si-qty-row">
           <span class="si-qty-control"><input type="number" class="line-qty" data-line-qty="${item.id}" min="1" step="1" value="${item.qty}">${esc(item.unit)} × 原价 ¥${money(item.originalPrice)}</span>
+        </div>
+        <div class="si-line">
+          <span class="line-actions">
+            <button type="button" class="mini-btn" data-split="${item.id}">拆分</button>
+            <button type="button" class="mini-btn" data-remove-line="${item.id}">删除</button>
+          </span>
           <span class="si-price-stack">
             ${item.savings > 0 ? `<span class="discount-price">优惠 ¥${money(item.savings)}</span><span class="discount-price">折后 ¥${money(item.price)}</span>` : ''}
             <strong class="line-total">¥${money(item.lineTotal)}</strong>
@@ -1019,10 +1025,6 @@ function renderSheet() {
           <label class="grow"><span>备注</span>
             <input type="text" data-remark="${item.id}" value="${esc(item.remark)}" placeholder="例如：换成种植剪 / 待发">
           </label>
-          <div class="line-actions">
-            <button type="button" class="mini-btn" data-split="${item.id}">拆分</button>
-            <button type="button" class="mini-btn" data-remove-line="${item.id}">删除</button>
-          </div>
         </div>
       </div>`;
     }).join('')

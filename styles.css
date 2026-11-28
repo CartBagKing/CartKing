@@ -164,7 +164,7 @@ label.card { display: flex; }
   pointer-events: none;
   z-index: 2;
 }
-.sheet-stamp-center { left: 38%; top: 26%; }
+.sheet-stamp-center { left: 62%; top: 26%; }
 .sheet-stamp-center .quest-stamp.big { opacity: .96; }
 .record-stamp-center .quest-stamp.big { min-width: 108px; min-height: 52px; padding: 6px 10px; font-size: 25px; letter-spacing: 5px; border-width: 3px; }
 .record-stamp-center .quest-stamp.big::before { inset: 4px; }
@@ -351,7 +351,7 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .si-line .line-total { font-size: 16px; }
 .si-qty-control { display: inline-flex; align-items: center; gap: 4px; }
 .si-qty-control .line-qty { width: 52px; min-height: 28px; padding: 3px 4px; text-align: center; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.line-actions { display: flex; flex-direction: column; gap: 4px; justify-content: center; flex: 0 0 auto; }
+.line-actions { display: flex; flex-direction: row; gap: 4px; justify-content: flex-start; align-items: center; flex: 0 0 auto; }
 .line-actions .mini-btn { margin-left: 0; padding: 3px 6px; white-space: nowrap; }
 .si-edit { display: flex; gap: 6px; margin-top: 8px; }
 .si-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); flex: 0 0 88px; min-width: 0; }
@@ -511,7 +511,9 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 }
 .quest-stamp.big::before { inset: 6px; }
 .quest-stamp.big::after { left: -8px; top: -10px; font-size: 12px; }
-.si-price-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding-top: 18px; }
+.si-qty-row { display: flex; align-items: center; margin-top: 12px; }
+.si-price-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding-top: 2px; }
+.sheet-item .si-line { margin-top: 0; }
 .status-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 .status-form label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); min-width: 0; }
 .status-form select, .status-form input { min-height: 36px; padding: 7px 9px; font-size: 13px; }

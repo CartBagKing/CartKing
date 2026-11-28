@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>清单明细排版预览 · 按你要求的版本</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --bg: #f3f5f9;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --danger: #dc2626;
+    --ok: #059669;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--text); }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1160px; }
+  .panel { background: var(--card); border-radius: var(--radius); padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .panel h2 { font-size: 14px; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 8px; }
+  .tag.old { background: #fef3c7; color: #b45309; }
+  .tag.new { background: #dcfce7; color: #15803d; }
+
+  .sheet-item { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; overflow: hidden; min-height: 210px; }
+  .si-name { font-size: 15px; font-weight: 700; }
+  .si-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .si-line { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 13px; }
+  .qty { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 4px; font-size: 12px; }
+  .price-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+  .discount-price { color: var(--ok); font-weight: 700; font-size: 15px; }
+  .line-total { color: #2563eb; font-size: 19px; font-weight: 800; }
+  .si-edit { display: flex; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .si-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); flex: 0 0 88px; min-width: 0; }
+  .si-edit label.grow { flex: 1; }
+  .si-edit select, .si-edit input { width: 100%; min-height: 34px; padding: 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text); }
+  .pay-toggle { display: flex; width: 100%; border: 1px solid #d1d5db; border-radius: 999px; overflow: hidden; }
+  .pay-option { flex: 1; padding: 6px 2px; font-size: 12px; text-align: center; border: 1px solid transparent; }
+  .pay-option.paid { background: #b9a7e3; border-color: #b9a7e3; color: #fff; font-weight: 700; }
+  .pay-option.unpaid { background: #fff; color: var(--muted); }
+  .line-actions { display: flex; gap: 4px; }
+  .mini-btn { font-size: 11px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); cursor: pointer; white-space: nowrap; }
+
+  .stamp { position: absolute; color: var(--danger); border: 3px solid var(--danger); border-radius: 10px; padding: 8px 18px; font-size: 30px; font-weight: 900; letter-spacing: 6px; transform: rotate(-9deg); pointer-events: none; }
+  .stamp::before { content: ""; position: absolute; inset: 3px; border: 1px solid var(--danger); border-radius: 6px; }
+  .old .stamp { top: 46px; left: 90px; opacity: .92; }
+  .old .line-actions { flex-direction: column; margin-left: 6px; }
+
+  /* 按你要求的版本 */
+  .new .stamp { top: 40px; left: 250px; opacity: .9; }
+  .new .line-wrap { display: flex; align-items: center; justify-content: flex-start; margin-top: 12px; }
+  .new .line-actions { margin-left: 0; }
+  .new .qty-text { font-size: 13px; }
+  .new .si-line { justify-content: space-between; margin-top: 0; }
+  .new .price-stack { padding-top: 2px; }
+  .guide { position: absolute; left: 312px; top: 150px; height: 60px; border-left: 1px dashed #dc2626; pointer-events: none; }
+  .guide span { position: absolute; top: -14px; left: 4px; color: #dc2626; font-size: 10px; white-space: nowrap; }
+  .note { font-size: 11px; color: var(--muted); margin-top: 12px; line-height: 1.7; }
+</style>
+</head>
+<body>
+  <h1>清单明细排版 · 按你要求的版本</h1>
+  <div class="sub">左：当前版　｜　右：拆分/删除横排移到数量行、数量行上移、大印章右移使纵向中轴线对准备注冒号</div>
+
+  <div class="compare">
+    <div class="panel">
+      <h2>当前版 <span class="tag old">待调整</span></h2>
+      <div class="sheet-item old">
+        <div class="stamp">交付</div>
+        <div class="si-name">橡皮障夹（翼夹）</div>
+        <div class="si-meta">型号 AH4-942 · 规格 9#</div>
+        <div class="si-line">
+          <span><span class="qty">1</span> 件 × 原价 ¥60.00</span>
+          <span class="price-stack">
+            <span class="discount-price">优惠 ¥18.00</span>
+            <span class="discount-price">折后 ¥42.00</span>
+            <strong class="line-total">¥42.00</strong>
+          </span>
+        </div>
+        <div class="si-edit">
+          <label>类型<select><option>确认</option></select></label>
+          <label>状态<select><option>交付</option></select></label>
+          <label>付款<div class="pay-toggle"><span class="pay-option paid">付款</span><span class="pay-option unpaid">未付款</span></div></label>
+          <label class="grow">备注<input placeholder="例如：换成种植剪 / 待发"></label>
+          <div class="line-actions"><button class="mini-btn">拆分</button><button class="mini-btn">删除</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>按你要求 <span class="tag new">新排版</span></h2>
+      <div class="sheet-item new">
+        <div class="stamp">交付</div>
+        <div class="si-name">橡皮障夹（翼夹）</div>
+        <div class="si-meta">型号 AH4-942 · 规格 9#</div>
+        <div class="line-wrap">
+          <span class="qty-text"><span class="qty">1</span> 件 × 原价 ¥60.00</span>
+        </div>
+        <div class="si-line">
+          <span class="line-actions"><button class="mini-btn">拆分</button><button class="mini-btn">删除</button></span>
+          <span class="price-stack">
+            <span class="discount-price">优惠 ¥18.00</span>
+            <span class="discount-price">折后 ¥42.00</span>
+            <strong class="line-total">¥42.00</strong>
+          </span>
+        </div>
+        <div class="si-edit">
+          <label>类型<select><option>确认</option></select></label>
+          <label>状态<select><option>交付</option></select></label>
+          <label>付款<div class="pay-toggle"><span class="pay-option paid">付款</span><span class="pay-option unpaid">未付款</span></div></label>
+          <label class="grow">备注<input placeholder="例如：换成种植剪 / 待发"></label>
+        </div>
+        <div class="guide"><span>备注冒号位置</span></div>
+        <div class="note">
+          改动：①「X 件 × 原价」移到上方行左侧　② 拆分/删除横排、大小不变，移到其下方行左侧　③ 大印章右移，纵向中轴线对准备注「例如：」的冒号（红色虚线）
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
