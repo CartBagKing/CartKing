@@ -140,7 +140,7 @@ function defaultLeafId(subId) {
 }
 
 function typeFactor(type) {
-  if (type === '退货' || type === '换新' || type === '换货') return -1;
+  if (type === '退货' || type === '换货') return -1;
   return 1;
 }
 
@@ -299,9 +299,10 @@ function calcPaidAmount(items) {
 
 function recalcOrder(order) {
   const values = (order.items || []).map(itemValues);
-  order.originalTotal = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.originalTotal : 0), 0) * 100) / 100;
-  order.savingsTotal = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.savings : 0), 0) * 100) / 100;
-  order.total = Math.round(values.reduce((sum, value) => sum + (value.type === '确认' ? value.lineTotal : 0), 0) * 100) / 100;
+  const isPositive = value => value.type === '确认' || value.type === '换新';
+  order.originalTotal = Math.round(values.reduce((sum, value) => sum + (isPositive(value) ? value.originalTotal : 0), 0) * 100) / 100;
+  order.savingsTotal = Math.round(values.reduce((sum, value) => sum + (isPositive(value) ? value.savings : 0), 0) * 100) / 100;
+  order.total = Math.round(values.reduce((sum, value) => sum + (isPositive(value) ? value.lineTotal : 0), 0) * 100) / 100;
   order.discountAmount = Number(order.discountAmount) || 0;
   order.payable = Math.round((order.total - order.discountAmount) * 100) / 100;
   order.paidAmount = calcPaidAmount(order.items);
@@ -579,7 +580,9 @@ function splitSheetLine(id) {
   const half = Math.floor(qty / 2);
   const clone = Object.assign({}, line, { id: uid(), qty: half });
   line.qty = qty - half;
-  sheet.lines.push(clone);
+  const index = sheet.lines.indexOf(line);
+  if (index >= 0) sheet.lines.splice(index + 1, 0, clone);
+  else sheet.lines.push(clone);
   syncQtyFromLines(line.productId);
   saveSheetState();
   renderSheet();
